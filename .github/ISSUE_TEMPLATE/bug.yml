@@ -1,0 +1,60 @@
+name: Report a problem
+description: Something does not work as described, or the panel shows a message you do not understand.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! The more precise you are, the faster it gets fixed.
+        You can write in English or French.
+  - type: input
+    id: version
+    attributes:
+      label: Mix Pilot version
+      description: "Mod Menu > Community Mods > Installed > Mix Pilot shows it (for example v1.1.0)."
+      placeholder: v1.1.0
+    validations:
+      required: true
+  - type: input
+    id: azmods
+    attributes:
+      label: AZ-MODS version
+      placeholder: "1.2.5"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Messages on the panel
+      description: |
+        Copy the panel's top line and its bottom (status) line, for example
+        "No rekordbox library yet, retrying..." and "USB1 -1/-1 USB2 -1/-1 sda1:- p1 P+ R5".
+        A photo of the screen helps too: drag it into this box.
+  - type: dropdown
+    id: library
+    attributes:
+      label: How was your USB stick exported?
+      options:
+        - rekordbox 7, Device Library Plus
+        - rekordbox 6 or older
+        - I don't know
+  - type: dropdown
+    id: panel
+    attributes:
+      label: Panel position
+      options:
+        - Bottom
+        - Right
+        - Left
+        - Hidden
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Did the deck restart or show "Mix Pilot stopped the deck"? Does it happen every time?

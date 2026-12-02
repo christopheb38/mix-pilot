@@ -1,0 +1,34 @@
+name: Suggest an idea
+description: A feature, a setting, a better suggestion, a new language... anything that would make Mix Pilot better.
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas from DJs who play with Mix Pilot are the best ones. You can write in English or French.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you like Mix Pilot to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it would help
+      description: In which moment of a set would you use it? What do you do today instead?
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      multiple: true
+      options:
+        - The suggestions (which tracks, their order)
+        - The panel or the page (layout, readability)
+        - Energy tabs / Chain mode
+        - Known transitions / community sharing
+        - Last.fm
+        - Languages
+        - Something else

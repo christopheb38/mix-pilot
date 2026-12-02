@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Chat on the AZ-MODS Discord
+    url: https://discord.gg/SGBxQPK24J
+    about: Questions, quick help, and talking with other XDJ-AZ users.
+  - name: Share your transitions
+    url: https://github.com/christopheb38/mix-pilot-pairings
+    about: Transitions you played belong in the community pairings file (or use Share my transitions on the deck).

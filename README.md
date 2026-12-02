@@ -56,6 +56,7 @@ from your own sets.
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
 - [For developers](#for-developers)
+- [Feedback](#feedback)
 - [Credits](#credits)
 
 <br>
@@ -473,6 +474,22 @@ make test AZ_SDK=<sdk> AZ_SDK_INCLUDE=<sdk>/include      # the SDK's harness: pl
 GitHub release and adds it to `azmods-repo.json`.
 
 Issues and pull requests are welcome.
+
+<br>
+
+## Feedback
+
+Mix Pilot is made for DJs, so your experience matters most. English or French, both are fine.
+
+- **Something does not work?** [Report a problem](../../issues/new?template=bug.yml): the form asks
+  for what helps fix it fast (version, the panel's messages, a photo of the screen).
+- **An idea?** [Suggest it](../../issues/new?template=idea.yml): a feature, a setting, a language,
+  a better way to pick the next track.
+- **Just want to talk?** Find us on the [AZ-MODS Discord](https://discord.gg/SGBxQPK24J).
+- **Played a great transition?** Share it with **Share my transitions** on the deck, or in the
+  [community pairings file](https://github.com/christopheb38/mix-pilot-pairings).
+
+A star on the repository also helps other DJs find it.
 
 <br>
 
