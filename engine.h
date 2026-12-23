@@ -38,6 +38,11 @@ void nt_camelot_str(int code, char *buf);
 /* Harmonic compatibility from a to b, 0..1 (0.5 when either is unknown). *step gets the
  * signed wheel step (-5..6) when both are known and the letters match, else 99. */
 float nt_key_score(int a, int b, int *step);
+/* The harmonic mixing rule from a to b, best first (NT_RULE_NONE: none applies or unknown). */
+enum { NT_RULE_NONE = 0, NT_RULE_PERFECT, NT_RULE_MINUS1, NT_RULE_PLUS1, NT_RULE_SCALE, NT_RULE_DIAGONAL,
+       NT_RULE_ENERGY, NT_RULE_JAWS, NT_RULE_MOOD, NT_RULE_N };
+int nt_key_rule(int a, int b);
+const char *nt_key_rule_name(int rule);     /* "Energy Boost"...; "" for none */
 /* Tempo compatibility of playing `to` (its native BPM) after `from` (current tempo), 0..1.
  * *pct gets the signed pitch change needed, in percent, after half/double time. */
 float nt_bpm_score(double from, double to, double *pct, int *halfdouble);
@@ -126,6 +131,7 @@ typedef struct nt_reason {
     double pct;                 /* pitch change needed, % */
     int halfdouble;             /* 1 = matched at half or double time */
     int step;                   /* Camelot step, 99 = letter change or unknown */
+    int rule;                   /* NT_RULE_*: the harmonic mixing rule */
     int pair_count;             /* times this transition was played (you + community) */
     int shared_tag;             /* best shared tag index, -1 none */
 } nt_reason;
@@ -139,6 +145,9 @@ int nt_rank(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int k, 
 /* The best ordered sequence of k tracks after `from` (beam search); returns its length. */
 int nt_chain(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int k, int *out,
              nt_reason *why);
+
+/* Reorders n ranked suggestions from the most to the least compatible key (stable). */
+void nt_sort_by_key(int *out, nt_reason *why, int n);
 
 /* One line of reasons, e.g. "8A>9A  +1.8%  house  played 3x", for the screen. */
 void nt_reason_str(const nt_lib *L, const nt_reason *r, int from, int to, char *buf, size_t n);

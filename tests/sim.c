@@ -266,6 +266,7 @@ int main(void)
     for (int i = 0; i < nscreen; i++) printf("  | %s\n", screen_text[i]);
     CHECK(screen_has("Energy") && screen_has("Smooth") && screen_has("Follow"));
     CHECK(screen_has("@blinkevents38") && screen_has("@christopheb_38") && screen_has("Follow us"));
+    CHECK(screen_has("Sort by") && screen_has("Best match"));
     CHECK(screen_has("Learn from rekordbox history"));     /* the rows below scroll into view with the knob */
 
     pthread_mutex_lock(&mu);
@@ -279,6 +280,7 @@ int main(void)
     CHECK(!screen_has("Second Wind"));                     /* loaded on deck 2: never suggested */
     CHECK(!screen_has("Fast Lane"));                       /* 150 BPM */
     CHECK(screen_has("Deep House"));                       /* "in <playlist>" */
+    CHECK(screen_has("8A>8A Perfect") && screen_has("8A>9A +1 Mix"));   /* the harmonic rule is named */
     CHECK(screen_has("Loop Ete - Phil"));                  /* accents folded for the deck's font */
     CHECK(screen_has("Ending Cherie L - Eps2"));           /* decomposed accent (macOS) and Latin Extended-A */
     CHECK(screen_has("Smooth") && screen_has("Build up") && screen_has("Cool down"));   /* the tabs */
@@ -348,10 +350,10 @@ int main(void)
     dump("chain after Opening Groove (deck 2)");
     CHECK(screen_has("Plan after D2: Opening Groove"));
 
-    /* the page: turn to Language (item 11: suggestions, then 10 settings before it), click -> Francais */
+    /* the page: turn to Language (item 12: suggestions, then 11 settings before it), click -> Francais */
     az_event knob = { AZ_EV_KNOB, 1, 0, 0 }, click = { AZ_EV_CLICK, 0, 0, 0 };
     row_screen->on_enter(row_screen->user);
-    for (int i = 0; i < 11; i++) row_screen->on_input(&knob, row_screen->user);
+    for (int i = 0; i < 12; i++) row_screen->on_input(&knob, row_screen->user);
     row_screen->on_input(&click, row_screen->user);
     run(1.0);
     nscreen = 0;
@@ -366,7 +368,7 @@ int main(void)
     for (int i = 0; i < 3; i++) row_screen->on_input(&click, row_screen->user);
     nscreen = 0;
     row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
-    CHECK(screen_has("Lingua") && screen_has("Italiano") && screen_has("Seguici") && screen_has("Modalita"));
+    CHECK(screen_has("Lingua") && screen_has("Italiano") && screen_has("Seguici") && screen_has("Energia"));
     no_accents();
 
     /* the user's stick: the service gives nothing, the library is in the hidden .PIONEER folder;

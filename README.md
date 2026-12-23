@@ -118,14 +118,15 @@ Load a track and open **BROWSE** (or a playlist, the Tag List or SEARCH). The Mi
 
 ```
 MIX PILOT - NEXT   After D1: Every Single Day (Extended Mix)  130.0 8A    [Smooth][Build up][Cool down]  [-]
-|  1  Infinity 2008 (Extended Mix) - Guru Josh Project     128.0  8A   8A>8A  -1.5%  eurodance   in Eurodance
-|  2  People Hold On (Extended Mix) - Mike Candys          128.0  9A   8A>9A  -1.5%  eurodance   in Eurodance
+|  1  Infinity 2008 (Extended Mix) - Guru Josh Project     128.0  8A   8A>8A Perfect  -1.5%  eurodance   in Eurodance
+|  2  People Hold On (Extended Mix) - Mike Candys          128.0  9A   8A>9A +1 Mix  -1.5%  eurodance   in Eurodance
 ...
 1430 tracks (pdb)  -  12 transitions known  -  Last.fm on
 ```
 
 Each suggestion shows its title and artist, its BPM and Camelot key, and why it was chosen: the
-key move (`8A>9A`), the pitch change needed (`-1.5%`), a shared genre or tag, `mixed 3x` when
+key move and its harmonic mixing rule (`8A>10A Energy Boost`, see
+[the rules](#harmonic-mixing-rules)), the pitch change needed (`-1.5%`), a shared genre or tag, `mixed 3x` when
 it is a transition you have played, `similar 65%` when Last.fm links the two tracks, and **the
 playlist where you will find it** (`in Eurodance`).
 
@@ -168,11 +169,29 @@ Every track in your library is scored as a next track for the playing one:
 
 | Signal | Weight | What it measures |
 |---|---|---|
-| **Key** | 24% | Harmonic distance on the Camelot wheel: same key, ±1, relative major/minor, energy boost (+2), one semitone up (+7) |
+| **Key** | 24% | How well the keys mix, by the [harmonic mixing rules](#harmonic-mixing-rules) |
 | **Tempo** | 24% | The pitch change needed, half and double time included |
 | **Known transition** | 22% | How often this exact transition was played: by you (learned on the deck) and by the community |
 | **Style** | 18% | rekordbox genre, Last.fm tags, and the playlists both tracks are in (a huge "all tracks" playlist counts for little) |
 | **Similarity** | 12% | Last.fm "similar tracks": people who listen to one also listen to the other |
+
+### Harmonic mixing rules
+
+From the best key match to the most daring, with the name shown on the panel:
+
+| Rule | From 8A | From 8B | |
+|---|---|---|---|
+| **Perfect** | 8A | 8B | same key |
+| **-1 Mix**, **+1 Mix** | 7A, 9A | 7B, 9B | one step on the wheel |
+| **Scale Change** | 8B | 8A | relative major / minor |
+| **Diagonal** | 7B | 9A | one step and a scale change |
+| **Energy Boost** | 10A | 10B | two steps up |
+| **Jaw's Mix** | 3A | 3B | one semitone up |
+| **Mood Shifter** | 11B | 5A | same tonic, major / minor |
+
+No name means that no rule applies: the track is suggested for its tempo, its style or because
+DJs play that transition. Set **Sort by** to **Key** to list the suggestions in this order
+(the same tracks, best key match first; Chain keeps its own order).
 
 The **energy tab** then shifts the ranking. Rekordbox gives no energy value, so energy is
 estimated from tempo and key: *Build up* favors tracks a little faster and keys moving up the
@@ -196,6 +215,7 @@ All settings are on the Mix Pilot page (**Mod Menu > Mix Pilot**) and are kept b
 | **Panel** | Bottom (one line per suggestion, full width, above the decks), Right, Left, Hidden | Bottom |
 | **Mode** | Next tracks, Chain | Next tracks |
 | **Tracks shown** | 4, 5, 8, 10 | 5 |
+| **Sort by** | Best match, Key: the order of the suggestions in Next tracks | Best match |
 | **Energy** | Smooth, Build up, Cool down (the tab shown on the panel) | Smooth |
 | **Follow** | Auto, Deck 1, Deck 2, Deck 3, Deck 4 | Auto |
 | **Avoid same artist** | On, Off | On |

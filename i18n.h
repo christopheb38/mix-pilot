@@ -10,7 +10,7 @@ enum { LANG_EN = 0, LANG_FR, LANG_ES, LANG_DE, LANG_IT, LANG_N };
 static const char *const LANG_NAMES[LANG_N] = { "English", "Francais", "Espanol", "Deutsch", "Italiano" };
 
 enum {
-    T_SHOW, T_RELOAD, T_PANEL, T_MODE, T_COUNT, T_FLOW, T_REF, T_ARTIST, T_LEARN, T_HISTORY, T_SHARE_AUTO, T_ONLINE, T_LANG,
+    T_SHOW, T_RELOAD, T_PANEL, T_MODE, T_COUNT, T_SORT, T_SORT_BEST, T_SORT_KEY, T_FLOW, T_REF, T_ARTIST, T_LEARN, T_HISTORY, T_SHARE_AUTO, T_ONLINE, T_LANG,
     T_RIGHT, T_LEFT, T_BOTTOM, T_HIDDEN, T_OFF, T_ON, T_NEXT, T_CHAIN, T_SMOOTH, T_UP, T_DOWN, T_AUTO, T_DECK,
     T_HDR_NEXT, T_HDR_CHAIN, T_READING, T_NOLIB, T_PLAY, T_NOTIN, T_AFTER, T_PLAN, T_MIXED, T_SIMILAR,
     T_IN, T_TRACKS, T_KNOWN, T_NET_KEY, T_NET_OFFLINE, T_NET_ON, T_NET_FAIL, T_NET_BADKEY, T_NET_DISABLED, T_BANNER,
@@ -29,6 +29,9 @@ static const char *const TR[T_N][LANG_N] = {
     [T_PANEL] = { "Panel", "Panneau", "Panel", "Panel", "Pannello" },
     [T_MODE] = { "Mode", "Mode", "Modo", "Modus", "Modalita" },
     [T_COUNT] = { "Tracks shown", "Morceaux affiches", "Temas mostrados", "Angezeigte Tracks", "Brani mostrati" },
+    [T_SORT] = { "Sort by", "Trier par", "Ordenar por", "Sortieren nach", "Ordina per" },
+    [T_SORT_BEST] = { "Best match", "Meilleur choix", "Mejor opcion", "Beste Wahl", "Scelta migliore" },
+    [T_SORT_KEY] = { "Key", "Cle", "Tonalidad", "Tonart", "Tonalita" },
     [T_FLOW] = { "Energy", "Energie", "Energia", "Energie", "Energia" },
     [T_REF] = { "Follow", "Suivre", "Seguir", "Folgen", "Segui" },
     [T_ARTIST] = { "Avoid same artist", "Eviter le meme artiste", "Evitar mismo artista",

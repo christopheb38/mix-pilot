@@ -64,13 +64,13 @@ static const az_core_v1 *C;
 
 #include "i18n.h"
 
-enum { S_PANEL, S_MODE, S_COUNT, S_FLOW, S_REF, S_ARTIST, S_LEARN, S_HISTORY, S_SHARE, S_ONLINE, S_LANG, S_N };
+enum { S_PANEL, S_MODE, S_COUNT, S_SORT, S_FLOW, S_REF, S_ARTIST, S_LEARN, S_HISTORY, S_SHARE, S_ONLINE, S_LANG, S_N };
 static const struct {
     const char *key;
     int label, def, n;
 } SET[S_N] = {
     { "panel", T_PANEL, 2, 4 }, { "mode", T_MODE, 0, 2 },     { "count", T_COUNT, 1, 4 },
-    { "flow", T_FLOW, 0, 3 },   { "ref", T_REF, 0, 5 },       { "artist", T_ARTIST, 1, 2 },
+    { "sort", T_SORT, 0, 2 },   { "flow", T_FLOW, 0, 3 },   { "ref", T_REF, 0, 5 },       { "artist", T_ARTIST, 1, 2 },
     { "learn", T_LEARN, 1, 2 }, { "history", T_HISTORY, 0, 2 }, { "share", T_SHARE_AUTO, 0, 2 },
     { "online", T_ONLINE, 1, 2 },
     { "lang", T_LANG, 0, LANG_N },
@@ -100,6 +100,7 @@ static void choice_text(int i, int v, char *buf, size_t n)
     case S_PANEL: snprintf(buf, n, "%s", tr(panel_t[v % 4])); break;
     case S_MODE: snprintf(buf, n, "%s", tr(v ? T_CHAIN : T_NEXT)); break;
     case S_COUNT: snprintf(buf, n, "%d", COUNTS[v & 3]); break;
+    case S_SORT: snprintf(buf, n, "%s", tr(v ? T_SORT_KEY : T_SORT_BEST)); break;
     case S_FLOW: snprintf(buf, n, "%s", tr(FLOW_T[v % 3])); break;
     case S_REF:
         if (v == 0) snprintf(buf, n, "%s", tr(T_AUTO));
@@ -903,6 +904,7 @@ static void reason_text(const nt_lib *L, const nt_reason *r, int from, int to, c
     nt_camelot_str(L->t[to].camelot, kb);
     if (ka[0] && kb[0]) o += (size_t)snprintf(buf + o, n - o, "%s>%s", ka, kb);
     else if (kb[0]) o += (size_t)snprintf(buf + o, n - o, "%s", kb);
+    if (o < n && r->rule != NT_RULE_NONE) o += (size_t)snprintf(buf + o, n - o, " %s", nt_key_rule_name(r->rule));
     if (o < n && L->t[to].bpm > 0)
         o += (size_t)snprintf(buf + o, n - o, "%s%+.1f%%%s", o ? "  " : "", r->pct, r->halfdouble ? " x2" : "");
     if (o < n && r->shared_tag >= 0 && r->shared_tag < L->ntags)
@@ -963,6 +965,7 @@ static void compute(void)
                 nt_reason why[NT_MAX_RESULTS];
                 int n = chain ? nt_chain(L, &ctx, from, ref.bpm, k, out, why)
                               : nt_rank(L, &ctx, from, ref.bpm, k, out, why);
+                if (!chain && S(S_SORT)) nt_sort_by_key(out, why, n);   /* a chain has its own order */
                 for (int i = 0; i < n; i++) {
                     const nt_track *t = &L->t[out[i]];
                     vrow *r = &rows[f][i];

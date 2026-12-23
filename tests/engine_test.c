@@ -45,6 +45,59 @@ static void keys(void)
     CHECK(nt_key_score(-1, 16, NULL) == 0.5f);
 }
 
+/* The harmonic mixing chart DJs use, row by row: from (= Perfect), -1, +1, Energy Boost, Scale
+ * Change, Diagonal, Jaw's, Mood Shifter. Every other pair must have no rule. */
+static void harmonic_chart(void)
+{
+    static const char *const chart[24][8] = {
+        { "1A", "12A", "2A", "3A", "1B", "12B", "8A", "4B" },
+        { "2A", "1A", "3A", "4A", "2B", "1B", "9A", "5B" },
+        { "3A", "2A", "4A", "5A", "3B", "2B", "10A", "6B" },
+        { "4A", "3A", "5A", "6A", "4B", "3B", "11A", "7B" },
+        { "5A", "4A", "6A", "7A", "5B", "4B", "12A", "8B" },
+        { "6A", "5A", "7A", "8A", "6B", "5B", "1A", "9B" },
+        { "7A", "6A", "8A", "9A", "7B", "6B", "2A", "10B" },
+        { "8A", "7A", "9A", "10A", "8B", "7B", "3A", "11B" },
+        { "9A", "8A", "10A", "11A", "9B", "8B", "4A", "12B" },
+        { "10A", "9A", "11A", "12A", "10B", "9B", "5A", "1B" },
+        { "11A", "10A", "12A", "1A", "11B", "10B", "6A", "2B" },
+        { "12A", "11A", "1A", "2A", "12B", "11B", "7A", "3B" },
+        { "1B", "12B", "2B", "3B", "1A", "2A", "8B", "10A" },
+        { "2B", "1B", "3B", "4B", "2A", "3A", "9B", "11A" },
+        { "3B", "2B", "4B", "5B", "3A", "4A", "10B", "12A" },
+        { "4B", "3B", "5B", "6B", "4A", "5A", "11B", "1A" },
+        { "5B", "4B", "6B", "7B", "5A", "6A", "12B", "2A" },
+        { "6B", "5B", "7B", "8B", "6A", "7A", "1B", "3A" },
+        { "7B", "6B", "8B", "9B", "7A", "8A", "2B", "4A" },
+        { "8B", "7B", "9B", "10B", "8A", "9A", "3B", "5A" },
+        { "9B", "8B", "10B", "11B", "9A", "10A", "4B", "6A" },
+        { "10B", "9B", "11B", "12B", "10A", "11A", "5B", "7A" },
+        { "11B", "10B", "12B", "1B", "11A", "12A", "6B", "8A" },
+        { "12B", "11B", "1B", "2B", "12A", "1A", "7B", "9A" },
+    };
+    static const int rule[8] = { NT_RULE_PERFECT, NT_RULE_MINUS1, NT_RULE_PLUS1, NT_RULE_ENERGY, NT_RULE_SCALE,
+                                 NT_RULE_DIAGONAL, NT_RULE_JAWS, NT_RULE_MOOD };
+    int named = 0;
+    for (int i = 0; i < 24; i++) {
+        int from = nt_camelot(chart[i][0]);
+        for (int j = 0; j < 8; j++) {
+            CHECK(nt_key_rule(from, nt_camelot(chart[i][j])) == rule[j]);
+            CHECK(nt_key_score(from, nt_camelot(chart[i][j]), NULL) >= 0.4f);
+        }
+        for (int to = 2; to < 26; to++) named += nt_key_rule(from, to) != NT_RULE_NONE;
+    }
+    CHECK(named == 24 * 8);
+    CHECK(nt_key_rule(-1, 16) == NT_RULE_NONE && nt_key_rule_name(NT_RULE_NONE)[0] == 0);
+    CHECK(strcmp(nt_key_rule_name(nt_key_rule(16, 15)), "Diagonal") == 0);    /* 8A > 7B */
+
+    int out[4] = { 1, 2, 3, 4 };
+    nt_reason why[4];
+    memset(why, 0, sizeof why);
+    why[0].key = 0.5f; why[1].key = 0.9f; why[2].key = 1.0f; why[3].key = 0.9f;
+    nt_sort_by_key(out, why, 4);
+    CHECK(out[0] == 3 && out[1] == 2 && out[2] == 4 && out[3] == 1);           /* stable */
+}
+
 static void tempo(void)
 {
     double p;
@@ -354,6 +407,7 @@ static void lastfm_names(void)
 int main(void)
 {
     keys();
+    harmonic_chart();
     tempo();
     identity();
     pairmap();

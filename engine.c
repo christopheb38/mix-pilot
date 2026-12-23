@@ -62,29 +62,53 @@ void nt_camelot_str(int code, char *buf)
     snprintf(buf, 4, "%d%c", code / 2, (code & 1) ? 'B' : 'A');
 }
 
-float nt_key_score(int a, int b, int *step)
+/* The signed wheel step from a to b, -5..6. */
+static int wheel_step(int a, int b)
 {
-    if (step) *step = 99;
-    if (a < 2 || b < 2) return 0.5f;
-    int na = a / 2, nb = b / 2, la = a & 1, lb = b & 1;
-    int d = ((nb - na) % 12 + 12) % 12;                  /* 0..11 */
-    if (d > 6) d -= 12;                                   /* -5..6 */
-    if (la == lb) {
-        if (step) *step = d;
+    int d = ((b / 2 - a / 2) % 12 + 12) % 12;
+    return d > 6 ? d - 12 : d;
+}
+
+int nt_key_rule(int a, int b)
+{
+    if (a < 2 || b < 2) return NT_RULE_NONE;
+    int d = wheel_step(a, b), from_minor = !(a & 1);
+    if ((a & 1) == (b & 1)) {
         switch (d) {
-        case 0: return 1.0f;
-        case 1: case -1: return 0.9f;
-        case 2: return 0.55f;                             /* energy boost */
-        case -2: return 0.5f;
-        case -5: return 0.5f;                             /* +7: one semitone up */
-        case 5: return 0.4f;                              /* one semitone down */
-        default: return 0.1f;
+        case 0: return NT_RULE_PERFECT;
+        case 1: return NT_RULE_PLUS1;
+        case -1: return NT_RULE_MINUS1;
+        case 2: return NT_RULE_ENERGY;
+        case -5: return NT_RULE_JAWS;                     /* +7 on the wheel: one semitone up */
+        default: return NT_RULE_NONE;
         }
     }
-    if (d == 0) return 0.85f;                             /* relative major / minor */
-    if ((la == 0 && d == 1) || (la == 1 && d == -1)) return 0.6f;   /* diagonal */
-    if (d == 3 && la == 0) return 0.4f;                   /* minor to its parallel major area */
-    return 0.1f;
+    if (d == 0) return NT_RULE_SCALE;                     /* relative major / minor */
+    if (d == (from_minor ? -1 : 1)) return NT_RULE_DIAGONAL;   /* 8A > 7B, 8B > 9A */
+    if (d == (from_minor ? 3 : -3)) return NT_RULE_MOOD;       /* 8A > 11B, 8B > 5A: same tonic */
+    return NT_RULE_NONE;
+}
+
+const char *nt_key_rule_name(int rule)
+{
+    static const char *const names[NT_RULE_N] = { "", "Perfect", "-1 Mix", "+1 Mix", "Scale Change", "Diagonal",
+                                                  "Energy Boost", "Jaw's Mix", "Mood Shifter" };
+    return rule > 0 && rule < NT_RULE_N ? names[rule] : "";
+}
+
+float nt_key_score(int a, int b, int *step)
+{
+    static const float score[NT_RULE_N] = { 0.1f, 1.0f, 0.9f, 0.9f, 0.85f, 0.6f, 0.55f, 0.5f, 0.4f };
+    if (step) *step = 99;
+    if (a < 2 || b < 2) return 0.5f;
+    int d = wheel_step(a, b), same = (a & 1) == (b & 1), rule = nt_key_rule(a, b);
+    if (same && step) *step = d;
+    if (rule != NT_RULE_NONE) return score[rule];
+    /* not named by the harmonic mixing chart, but not a clash either */
+    if (same && d == -2) return 0.5f;
+    if (same && d == 5) return 0.4f;                      /* one semitone down */
+    if (!same && (d == 1 || d == -1)) return 0.3f;        /* the other diagonal: 8A > 9B, 8B > 7A */
+    return score[NT_RULE_NONE];
 }
 
 float nt_bpm_score(double from, double to, double *pct, int *halfdouble)
@@ -551,6 +575,7 @@ float nt_score(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int 
     if (r->bpm < 0.02f && r->pair <= 0 && r->sim <= 0) return 0;   /* not mixable: cheap exit */
 
     r->key = nt_key_score(a->camelot, b->camelot, &r->step);
+    r->rule = nt_key_rule(a->camelot, b->camelot);
 
     float cos = ((a->ntags || a->genre) && (b->ntags || b->genre)) ? tag_cosine(a, b, &r->shared_tag) : -1;
     float pl = playlist_overlap(L, a, b);
@@ -634,6 +659,17 @@ int nt_rank(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int k, 
     if (k < 1 || from < 0 || from >= L->n) return 0;
     /* also skip other copies of the same track (same song on both sticks) */
     return rank_ex(L, c, c ? c->excluded : NULL, from, from_bpm, k, out, why);
+}
+
+void nt_sort_by_key(int *out, nt_reason *why, int n)
+{
+    for (int i = 1; i < n; i++) {                         /* stable: equal keys keep their order */
+        int ti = out[i], j = i - 1;
+        nt_reason tr = why[i];
+        for (; j >= 0 && why[j].key < tr.key; j--) { out[j + 1] = out[j]; why[j + 1] = why[j]; }
+        out[j + 1] = ti;
+        why[j + 1] = tr;
+    }
 }
 
 #define BEAM 12
