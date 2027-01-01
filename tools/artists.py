@@ -123,24 +123,29 @@ def crawl(path, count, minutes):
     print("crawled", len(rows), flush=True)
 
 
-def build(path, out, keep, per):
+def build(path, out, keep, per, floor):
     rows = load(path)
-    # Popular artists are close to everybody: weigh a link by what it is worth to both sides.
-    mass = {m: sum(s for _, _, s in r["rel"]) or 1 for m, r in rows.items()}
-    links = {m: {} for m in rows}
+    # Every link seen, from both sides. Artists met but not crawled count too: what the others say.
+    names, links = {m: r["name"] for m, r in rows.items()}, collections.defaultdict(dict)
     for m, r in rows.items():
-        for o, _, s in r["rel"]:
-            if o in rows and o != m:
-                v = s / math.sqrt(mass[m] * mass[o])
-                links[m][o] = max(links[m].get(o, 0), v)
-                links[o][m] = max(links[o].get(m, 0), v)
-    order = [m for m in rows if links[m] and "\t" not in rows[m]["name"]][:keep]
+        for o, n, s in r["rel"]:
+            if o != m:
+                names.setdefault(o, n)
+                links[m][o] = max(links[m].get(o, 0), s)
+                links[o][m] = max(links[o].get(m, 0), s)
+    # Popular artists are close to everybody, so a link is weighed by what it is worth to both
+    # sides; the floor keeps artists with very few listeners from looking like perfect matches.
+    mass = {m: sum(v.values()) + floor for m, v in links.items()}
+    order = [m for m in rows if links[m]]
+    order += sorted((m for m in links if m not in rows and len(links[m]) >= 5), key=lambda m: -mass[m])
+    order = [m for m in order if "\t" not in names[m] and "\n" not in names[m]][:keep]
     at = {m: i for i, m in enumerate(order)}
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write("# Related artists for Mix Pilot, from ListenBrainz (MetaBrainz Foundation, CC0). tools/artists.py\n")
         for m in order:
-            best = sorted((o for o in links[m] if o in at), key=lambda o: -links[m][o])[:per]
-            f.write(rows[m]["name"] + "\t" + ",".join(str(at[o]) for o in best) + "\n")
+            best = sorted((o for o in links[m] if o in at),
+                          key=lambda o: (-links[m][o] / math.sqrt(mass[m] * mass[o]), at[o]))[:per]
+            f.write(names[m].lstrip("#") + "\t" + ",".join(str(at[o]) for o in best) + "\n")
     print(len(order), "artists,", os.path.getsize(out), "bytes")
 
 
@@ -154,10 +159,11 @@ if __name__ == "__main__":
     b = sub.add_parser("build")
     b.add_argument("cache")
     b.add_argument("out")
-    b.add_argument("--keep", type=int, default=8000)
+    b.add_argument("--keep", type=int, default=12000)
     b.add_argument("--per", type=int, default=20)
+    b.add_argument("--floor", type=float, default=5000)
     a = p.parse_args()
     if a.cmd == "crawl":
         crawl(a.cache, a.count, a.minutes)
     else:
-        build(a.cache, a.out, a.keep, a.per)
+        build(a.cache, a.out, a.keep, a.per, a.floor)
