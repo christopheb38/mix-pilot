@@ -25,7 +25,7 @@ int net_post(const char *url, const char *body, size_t len, int timeout_s);
 /* Percent-encodes s into out (RFC 3986 unreserved kept). */
 void net_escape(const char *s, char *out, size_t n);
 
-/* Last.fm (https://www.last.fm/api). key = your free API key. Each returns the number of
+/* Last.fm (https://www.last.fm/api). key = your API key (Pro account). Each returns the number of
  * results passed to fn, 0 for none (Last.fm does not know the song: a normal answer),
  * LFM_BADKEY when the key is refused, LFM_FAIL when there was no answer. fn returns nonzero
  * to stop. Titles and artists are cleaned first (lfm_clean). */

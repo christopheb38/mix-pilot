@@ -30,8 +30,8 @@ from your own sets.
 - **Known transitions**: the transitions you play are remembered and suggested again, and every
   deck shares the [community pairings file](https://github.com/christopheb38/mix-pilot-pairings):
   transitions DJs really play, contributed by Mix Pilot users.
-- **Works offline.** With a free Last.fm API key and WiFi, it also uses style tags and
-  "similar tracks" from Last.fm.
+- **Works offline.** With a Last.fm API key (Last.fm now asks for a paid Pro account) and
+  WiFi, it also uses style tags and "similar tracks" from Last.fm.
 - **Five languages**: English, French, Spanish, German, Italian.
 
 > [!NOTE]
@@ -65,7 +65,8 @@ from your own sets.
 
 - An XDJ-AZ running **AZ-MODS 1.2.3 or newer** ([install guide](https://github.com/Kyle-Hosman/xdj-az-mods#install)).
 - A USB stick exported with **rekordbox**, with your music analyzed (BPM and key).
-- Optional: the deck on **WiFi** and a free **Last.fm API key**, for style tags and similar tracks.
+- Optional: the deck on **WiFi**, to download the community pairings file; and a **Last.fm API
+  key** (paid [Last.fm Pro](#lastfm-optional) account), for style tags and similar tracks.
 
 <br>
 
@@ -233,11 +234,18 @@ All settings are on the Mix Pilot page (**Mod Menu > Mix Pilot**) and are kept b
 ## Last.fm (optional)
 
 Last.fm adds **style tags** (house, reggaeton, eurodance...) and **similar tracks** to the
-scoring. Everything else works without it.
+scoring. Everything else works without it: key, tempo, rekordbox genre, playlists and known
+transitions.
 
-### 1. Get a free API key
+> [!IMPORTANT]
+> **Last.fm is no longer free for this.** Since 1 December 2026, [Last.fm asks for an active Pro
+> account](https://www.last.fm/api/tos) (a paid subscription) to create an API key and to read its
+> data, which is what Mix Pilot does. A key made earlier needs a Pro account too. Answers already
+> cached on your stick are still used.
 
-1. Sign in (or sign up) at [last.fm](https://www.last.fm).
+### 1. Get an API key (Last.fm Pro account)
+
+1. Sign in at [last.fm](https://www.last.fm) with a Pro account.
 2. Open <https://www.last.fm/api/account/create> and fill in the form: any application name
    (for example `Mix Pilot`) and description. The callback URL and homepage can stay empty.
 3. Last.fm shows two values. Keep the **API key**: 32 characters, digits and the letters a to f.
@@ -270,9 +278,9 @@ The status line at the bottom of the panel says:
 | Status | Meaning |
 |---|---|
 | `Last.fm on` | working |
-| `Last.fm: add a key in config.txt` | no key yet (the network part of the deck is ready) |
-| `Last.fm: key refused` | Last.fm rejected the key: check it, character by character |
-| `Last.fm unreachable (...)` | no answer; the reason follows, for example a network error code. Check the deck's WiFi |
+| `Last.fm: no key (optional)` | no key: everything else works (the network part of the deck is ready) |
+| `Last.fm: key refused` | Last.fm rejected the key: check it, character by character, and that its account is Pro |
+| `Last.fm unreachable (...)` | no answer; the reason follows, for example a network error code or a Last.fm error. Check the deck's WiFi, and that the key's account is Pro |
 | `offline` | the deck has no network library |
 | `online off` | the **Online (Last.fm)** setting is off |
 

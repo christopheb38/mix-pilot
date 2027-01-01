@@ -311,7 +311,8 @@ static void read_config(void)
         if (f) {
             fputs("# Mix Pilot settings. Edit on your computer, then Reload in the Mod Menu.\n"
                   "#\n"
-                  "# Free Last.fm API key (style tags and similar tracks):\n"
+                  "# Optional Last.fm API key (style tags and similar tracks).\n"
+                  "# Since December 2026 Last.fm asks the key's owner for a paid Pro account:\n"
                   "#   https://www.last.fm/api/account/create\n"
                   "lastfm_api_key=\n"
                   "#\n"
