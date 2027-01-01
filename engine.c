@@ -371,6 +371,7 @@ void nt_lib_free(nt_lib *L)
     if (L->pool) free(L->pool - sizeof(plsizes));
     nt_pair_free(&L->pairs);
     nt_pair_free(&L->sim);
+    nt_pair_free(&L->arel);
     nt_pair_free(&L->byid);
     memset(L, 0, sizeof *L);
 }
@@ -573,6 +574,10 @@ float nt_score(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int 
     r->pair = pc > 0 ? 1.0f - expf(-pc / 1.5f) : 0.0f;
     r->sim = nt_pair_get(&L->sim, a->ident, b->ident);
     if (r->bpm < 0.02f && r->pair <= 0 && r->sim <= 0) return 0;   /* not mixable: cheap exit */
+    if (L->arel.n && a->artist && b->artist && a->aident != b->aident) {
+        float ar = fmaxf(nt_pair_get(&L->arel, a->aident, b->aident), nt_pair_get(&L->arel, b->aident, a->aident));
+        if (ar > r->sim) { r->sim = ar; r->by_artist = 1; }
+    }
 
     r->key = nt_key_score(a->camelot, b->camelot, &r->step);
     r->rule = nt_key_rule(a->camelot, b->camelot);
@@ -757,6 +762,8 @@ void nt_reason_str(const nt_lib *L, const nt_reason *r, int from, int to, char *
         o += (size_t)snprintf(buf + o, n - o, "  %s", L->tags[r->shared_tag]);
     if (o < n && r->pair_count > 0)
         o += (size_t)snprintf(buf + o, n - o, "  mixed %dx", r->pair_count);
+    else if (o < n && r->by_artist)
+        o += (size_t)snprintf(buf + o, n - o, "  similar artist");
     else if (o < n && r->sim >= 0.15f)
         o += (size_t)snprintf(buf + o, n - o, "  similar %d%%", (int)(r->sim * 100 + 0.5f));
 }

@@ -9,7 +9,8 @@
  *   key     harmonic distance on the Camelot wheel
  *   bpm     tempo distance, half and double time included
  *   style   genre tags (Last.fm, when online) and the playlists the two tracks share
- *   sim     Last.fm "similar track" match for the pair (listener co-occurrence)
+ *   sim     Last.fm "similar track" match for the pair (listener co-occurrence), or the two
+ *           artists being related (Deezer), in either direction
  *   pair    transitions actually played: by you (learned on the deck) and by the
  *           community (a pairings file shipped with the mod or fetched from a URL)
  *
@@ -88,6 +89,7 @@ typedef struct nt_lib {
     int npl;                /* playlists seen */
     nt_pairmap pairs;       /* transitions played: count */
     nt_pairmap sim;         /* Last.fm similarity: match 0..1 */
+    nt_pairmap arel;        /* related artists (Deezer): (aident, aident) -> 0..1; (aident, 0) = looked up */
     nt_pairmap byid;        /* (stick + 1, id) -> index + 1 */
 } nt_lib;
 
@@ -134,6 +136,7 @@ typedef struct nt_reason {
     int rule;                   /* NT_RULE_*: the harmonic mixing rule */
     int pair_count;             /* times this transition was played (you + community) */
     int shared_tag;             /* best shared tag index, -1 none */
+    int by_artist;              /* 1 = sim comes from related artists, not from the track itself */
 } nt_reason;
 
 /* Transition score from track `from` played at tempo from_bpm (0 = its native BPM) to `to`. */

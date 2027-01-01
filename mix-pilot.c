@@ -177,7 +177,8 @@ static int g_njobs;
 static char g_cfg_key[64], g_cfg_url[256];
 static char g_deck_key[64];      /* the key typed on the deck (cfg_set_str), preferred over config.txt */
 static atomic_int g_reload_state, g_reload_count;   /* 1 reading, 2 done: shown on the Reload row */
-static atomic_int net_state;    /* 0 idle, 1 no key, 2 no libcurl, 3 ok, 4 failing, 5 key refused */
+static atomic_int net_state;    /* 0 idle, 2 no libcurl, 3 Last.fm ok, 4 Last.fm failing, 6 Deezer ok, 7 Deezer failing */
+static atomic_int key_refused;  /* Last.fm refused the key: Deezer until the key changes */
 static char g_net_err[96];       /* why, for the screen (under g_net_mu) */
 
 /* Net thread: a failed request. LFM_BADKEY means the key, anything else the network. */
@@ -186,7 +187,18 @@ static void net_failed(int r)
     pthread_mutex_lock(&g_net_mu);
     snprintf(g_net_err, sizeof g_net_err, "%s", net_last_error());
     pthread_mutex_unlock(&g_net_mu);
-    atomic_store(&net_state, r == LFM_BADKEY ? 5 : 4);
+    if (r == LFM_BADKEY) atomic_store(&key_refused, 1);   /* the next look-ups go to Deezer */
+    else atomic_store(&net_state, 4);
+}
+
+/* Which service answers: Last.fm with a key it accepts, else Deezer (no key needed). */
+static int use_deezer(void)
+{
+    if (atomic_load(&key_refused)) return 1;
+    pthread_mutex_lock(&g_net_mu);
+    int none = !g_cfg_key[0];
+    pthread_mutex_unlock(&g_net_mu);
+    return none;
 }
 static atomic_int community_pending = 1;
 
@@ -399,6 +411,13 @@ static int load_pairings(nt_lib *L, const char *path, float weight)
     return n;
 }
 
+/* Related artists (Deezer) weigh less than a track match: 0.6 for the closest, 0.3 for the last. */
+#define DZ_MAX 20
+static float related_match(int rank, int n)
+{
+    return 0.6f - 0.3f * (float)rank / (float)(n > 1 ? n : 1);
+}
+
 static void load_cache(nt_lib *L, const char *path)
 {
     struct stat st;
@@ -429,6 +448,32 @@ static void load_cache(nt_lib *L, const char *path)
             }
             if (n) nt_set_tags(L, a, tag, w, n);
             nt_pair_set(&L->sim, 0, a, 1);                            /* tags: fetched */
+        }
+    }
+    fclose(f);
+}
+
+/* deezer-cache.tsv: "R <artist> <related artist>...", closest first, as identity hashes. */
+static void load_related(nt_lib *L, const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) == 0 && (size_t)st.st_size > CACHE_MAX) {
+        remove(path);
+        return;
+    }
+    FILE *f = fopen(path, "re");
+    if (!f) return;
+    char line[1024], *fl[2 + DZ_MAX];
+    while (fgets(line, sizeof line, f)) {
+        chomp(line);
+        int k = split_tabs(line, fl, 2 + DZ_MAX);
+        if (k < 2 || strcmp(fl[0], "R") != 0) continue;
+        uint32_t a = (uint32_t)strtoul(fl[1], NULL, 16);
+        if (!a) continue;
+        nt_pair_set(&L->arel, a, 0, 1);                   /* looked up */
+        for (int i = 2; i < k; i++) {
+            uint32_t b = (uint32_t)strtoul(fl[i], NULL, 16);
+            if (b) nt_pair_set(&L->arel, a, b, related_match(i - 2, k - 2));
         }
     }
     fclose(f);
@@ -816,6 +861,8 @@ static int build_library(nt_lib *L)
         load_pairings(L, p, 1.0f);
         path_in(p, sizeof p, dir, "lastfm-cache.tsv");
         load_cache(L, p);
+        path_in(p, sizeof p, dir, "deezer-cache.tsv");
+        load_related(L, p);
     }
     return 0;
 }
@@ -871,13 +918,18 @@ static void status_line(char *s, size_t n, const nt_lib *L)
 {
     int ns = atomic_load(&net_state);
     char netbuf[160];
-    const char *net = ns == 1 ? tr(T_NET_KEY) : ns == 2 ? tr(T_NET_OFFLINE) : ns == 3 ? tr(T_NET_ON)
-                    : ns == 5 ? tr(T_NET_BADKEY) : "";
-    if (ns == 4) {                                        /* say why: "curl 6 ...", "HTTP 503" */
+    const char *net = ns == 2 ? tr(T_NET_OFFLINE) : ns == 3 ? tr(T_NET_ON)
+                    : ns == 6 ? tr(T_NET_DZ) : "";
+    if (ns == 4 || ns == 7) {                                        /* say why: "curl 6 ...", "HTTP 503" */
         pthread_mutex_lock(&g_net_mu);
-        snprintf(netbuf, sizeof netbuf, "%s (%s)", tr(T_NET_FAIL), g_net_err);
+        snprintf(netbuf, sizeof netbuf, "%s (%s)", tr(ns == 7 ? T_NET_DZFAIL : T_NET_FAIL), g_net_err);
         pthread_mutex_unlock(&g_net_mu);
         net = netbuf;
+    }
+    char both[224];
+    if (atomic_load(&key_refused) && ns >= 3) {           /* say both: the key's trouble and who answers instead */
+        snprintf(both, sizeof both, "%s  -  %s", tr(T_NET_BADKEY), net);
+        net = both;
     }
     if (!S(S_ONLINE)) net = tr(T_NET_DISABLED);
     if (!L->n) {                                          /* what the core answered, and what we saw */
@@ -913,6 +965,8 @@ static void reason_text(const nt_lib *L, const nt_reason *r, int from, int to, c
     if (o < n && r->pair_count > 0) {
         snprintf(part, sizeof part, tr(T_MIXED), r->pair_count);
         o += (size_t)snprintf(buf + o, n - o, "  %s", part);
+    } else if (o < n && r->by_artist) {
+        o += (size_t)snprintf(buf + o, n - o, "  %s", tr(T_SIMARTIST));
     } else if (o < n && r->sim >= 0.15f) {
         snprintf(part, sizeof part, tr(T_SIMILAR), (int)(r->sim * 100 + 0.5f));
         o += (size_t)snprintf(buf + o, n - o, "  %s", part);
@@ -934,7 +988,7 @@ static void compute(void)
 
     int chain = S(S_MODE) == 1;
     int k = COUNTS[S(S_COUNT) & 3];
-    int online = S(S_ONLINE), cur = S(S_FLOW);
+    int online = S(S_ONLINE), cur = S(S_FLOW), dz = use_deezer();
 
     static vrow rows[3][NT_MAX_RESULTS];
     int nr[3] = { 0, 0, 0 };
@@ -982,14 +1036,16 @@ static void compute(void)
                     r->score = why[i].total;
                     r->known = why[i].pair_count > 0;
                     /* ask the web about the shown tracks we know nothing about yet */
-                    if (online && f == cur && !nt_pair_get(&L->sim, 0, t->ident))
+                    if (online && f == cur && (dz ? t->artist && !nt_pair_get(&L->arel, t->aident, 0)
+                                                  : !nt_pair_get(&L->sim, 0, t->ident)))
                         queue_job(t->ident, nt_str(L, t->artist), nt_str(L, t->title), 0);
                 }
                 nr[f] = n;
             }
             free(exb);
         }
-        if (online && !nt_pair_get(&L->sim, L->t[from].ident, 0))
+        if (online && (dz ? L->t[from].artist && !nt_pair_get(&L->arel, L->t[from].aident, 0)
+                          : !nt_pair_get(&L->sim, L->t[from].ident, 0)))
             queue_job(L->t[from].ident, nt_str(L, L->t[from].artist), nt_str(L, L->t[from].title), 1);
     }
     pthread_mutex_unlock(&g_lib_mu);
@@ -1331,6 +1387,54 @@ static void fetch_similar(const char *key, const struct net_job *j)
     free(a);
 }
 
+struct rel_acc {
+    uint32_t self, v[DZ_MAX];
+    int n;
+};
+
+static int same_artist(const char *name, void *user)
+{
+    return nt_ident(name, "") == ((struct rel_acc *)user)->self;
+}
+
+static int on_related(const char *name, double match, void *user)
+{
+    struct rel_acc *a = user;
+    (void)match;
+    uint32_t id = nt_ident(name, "");
+    if (id && id != a->self) a->v[a->n++] = id;
+    return a->n >= DZ_MAX;
+}
+
+/* Deezer: the artists related to this track's artist, once per artist. */
+static void fetch_related(const struct net_job *j)
+{
+    struct rel_acc a = { .self = nt_ident(j->artist, ""), .n = 0 };
+    pthread_mutex_lock(&g_lib_mu);
+    int done = !j->artist[0] || nt_pair_get(&g_lib.arel, a.self, 0) > 0;
+    pthread_mutex_unlock(&g_lib_mu);
+    if (done) return;
+    if (dz_related_artists(j->artist, same_artist, on_related, &a) < 0) {
+        pthread_mutex_lock(&g_net_mu);
+        snprintf(g_net_err, sizeof g_net_err, "%s", net_last_error());
+        pthread_mutex_unlock(&g_net_mu);
+        atomic_store(&net_state, 7);
+        return;
+    }
+    atomic_store(&net_state, 6);
+    char line[32 + 9 * DZ_MAX];
+    int o = snprintf(line, sizeof line, "R\t%08x", a.self);
+    pthread_mutex_lock(&g_lib_mu);
+    nt_pair_set(&g_lib.arel, a.self, 0, 1);
+    for (int i = 0; i < a.n; i++) {
+        nt_pair_set(&g_lib.arel, a.self, a.v[i], related_match(i, a.n));
+        o += snprintf(line + o, sizeof line - (size_t)o, "\t%08x", a.v[i]);
+    }
+    pthread_mutex_unlock(&g_lib_mu);
+    snprintf(line + o, sizeof line - (size_t)o, "\n");
+    append_line("deezer-cache.tsv", line);
+}
+
 static void fetch_community(const char *url)
 {
     char *body = NULL;
@@ -1394,6 +1498,7 @@ static void *net_thread(void *arg)
         if (strcmp(key, last_key) != 0) {                 /* a new key: try at once */
             snprintf(last_key, sizeof last_key, "%s", key);
             backoff = 0;
+            atomic_store(&key_refused, 0);
             atomic_store(&net_state, 0);
         }
         if (net_available() != 0) {
@@ -1402,11 +1507,6 @@ static void *net_thread(void *arg)
             continue;
         }
         if (url[0] && atomic_exchange(&community_pending, 0)) fetch_community(url);
-        if (!key[0]) {
-            if (atomic_exchange(&net_state, 1) != 1) atomic_store(&want_compute, 1);
-            net_wait(2000);
-            continue;
-        }
         if (backoff > 0) {
             backoff--;
             net_wait(500);
@@ -1427,16 +1527,20 @@ static void *net_thread(void *arg)
             continue;
         }
         int before = atomic_load(&net_state);
-        if (j.sim) {
+        int dz = use_deezer();
+        if (!dz && j.sim) {
             fetch_similar(key, &j);
             nap_ms(220);
+            dz = use_deezer();                            /* the key was just refused: ask Deezer now */
         }
-        pthread_mutex_lock(&g_lib_mu);
-        int need_tags = !nt_pair_get(&g_lib.sim, 0, j.ident);
-        pthread_mutex_unlock(&g_lib_mu);
-        if (need_tags) fetch_tags(key, &j);
-        if (atomic_load(&net_state) == 4) backoff = 60;  /* the WiFi may be down: 30 s */
-        if (atomic_load(&net_state) == 5) backoff = 600; /* a refused key: again in 5 min, or when it changes */
+        if (!dz) {
+            pthread_mutex_lock(&g_lib_mu);
+            int need_tags = !nt_pair_get(&g_lib.sim, 0, j.ident);
+            pthread_mutex_unlock(&g_lib_mu);
+            if (need_tags) fetch_tags(key, &j);
+        } else fetch_related(&j);
+        int now = atomic_load(&net_state);
+        if (now == 4 || now == 7) backoff = 60;          /* the WiFi may be down: 30 s */
         if (atomic_load(&net_state) != before || j.sim) atomic_store(&want_compute, 1);
         else {
             pthread_mutex_lock(&g_net_mu);

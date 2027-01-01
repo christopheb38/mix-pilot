@@ -8,6 +8,7 @@
  *   make sim     (builds the mod's sources into this program with short timings)
  */
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,21 @@ static char screen_text[64][200];
 static int nscreen;
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; fprintf(stderr, "sim:%d: FAIL %s\n", __LINE__, #c); } } while (0)
+
+/* ---- the web: Deezer knows Alpha (related: Mu, Lambda) and nobody else; Last.fm refuses any key */
+static atomic_int web_dz, web_lfm;
+const char *mp_fake_web(const char *url);
+const char *mp_fake_web(const char *url)
+{
+    if (strstr(url, "ws.audioscrobbler.com")) { web_lfm++; return "{\"error\":10,\"message\":\"Invalid API key\"}"; }
+    if (!strstr(url, "//api.deezer.com/")) return NULL;
+    web_dz++;
+    if (strstr(url, "/artist/7/related")) return "{\"data\":[{\"id\":8,\"name\":\"Mu\"},{\"id\":9,\"name\":\"Lambda\"}]}";
+    if (strstr(url, "q=Alpha") && !strstr(url, "q=Alpha2"))
+        return "{\"data\":[{\"id\":5,\"name\":\"Alphaville\",\"nb_fan\":900},{\"id\":7,\"name\":\"Alpha\",\"nb_fan\":20},"
+               "{\"id\":6,\"name\":\"ALPHA\",\"nb_fan\":3}]}";
+    return "{\"data\":[]}";
+}
 
 /* ---- the library ------------------------------------------------------------------------ */
 struct t { uint32_t id; const char *title, *artist, *key; double bpm; int pl; };
@@ -280,6 +296,20 @@ int main(void)
     CHECK(!screen_has("Second Wind"));                     /* loaded on deck 2: never suggested */
     CHECK(!screen_has("Fast Lane"));                       /* 150 BPM */
     CHECK(screen_has("Deep House"));                       /* "in <playlist>" */
+    CHECK(screen_has("Deezer on"));                        /* no key: Deezer answers */
+    {                                                      /* each artist is looked up once, and cached */
+        int before = web_dz;
+        run(1.5);
+        CHECK(web_dz == before && web_lfm == 0);
+        char cp[300], cl[400] = "";
+        snprintf(cp, sizeof cp, "%s/deezer-cache.tsv", dir);
+        FILE *c = fopen(cp, "r");
+        CHECK(c != NULL);
+        int full = 0;
+        while (c && fgets(cl, sizeof cl, c)) full += strlen(cl) == 2 + 8 + 9 + 9 + 1;
+        if (c) fclose(c);
+        CHECK(full == 1);
+    }
     CHECK(screen_has("8A>8A Perfect") && screen_has("8A>9A +1 Mix"));   /* the harmonic rule is named */
     CHECK(screen_has("Loop Ete - Phil"));                  /* accents folded for the deck's font */
     CHECK(screen_has("Ending Cherie L - Eps2"));           /* decomposed accent (macOS) and Latin Extended-A */
@@ -299,6 +329,7 @@ int main(void)
         tapped = strcmp(up_first, smooth_first) != 0 && !screen_has("CHAIN");
     }
     printf("  smooth #1: %s   build up #1: %s\n", smooth_first, up_first);
+    CHECK(screen_has("Rolling - Lambda") && screen_has("similar artist"));   /* related to Alpha */
     CHECK(tapped);                                         /* Build up shows another first track */
 
     /* the fold button, top right: one tap folds the panel to a line, another opens it */
@@ -312,7 +343,7 @@ int main(void)
     surf.on_input(&unfold, surf.user);
     run(0.3);
     paint();
-    CHECK(screen_has("Cool down") && screen_has("Loop Ete"));
+    CHECK(screen_has("Cool down") && screen_has("Rolling - Lambda"));
 
     /* deck 2 mixes in, deck 1 stops: Opening Groove -> Second Wind is learned */
     pthread_mutex_lock(&mu);
@@ -441,6 +472,20 @@ int main(void)
         nscreen = 0;
         row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
         CHECK(confirm_asked == 1 && screen_has("niente di nuovo"));
+        no_accents();
+    }
+
+    /* the key typed above is refused: Deezer takes over, and the status says both */
+    {
+        __atomic_store_n(&lib_ready, 1, __ATOMIC_RELEASE);
+        row_screen->on_input(&knob, row_screen->user);    /* Share -> Reload library */
+        row_screen->on_input(&click, row_screen->user);
+        pthread_mutex_lock(&mu);
+        D[1].lib = 20;                                     /* Echoes, by an artist not looked up yet */
+        pthread_mutex_unlock(&mu);
+        run(3.0);
+        dump("the key is refused");
+        CHECK(web_lfm >= 1 && screen_has("chiave rifiutata") && screen_has("Deezer attivo"));
         no_accents();
     }
 

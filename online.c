@@ -61,12 +61,20 @@ const char *net_last_error(void)
 int net_available(void)
 {
     pthread_mutex_lock(&cu_mu);
+#ifdef MP_FAKE_WEB
+    pthread_mutex_unlock(&cu_mu);
+    return 0;                                             /* tests: net_get answers by itself */
+#endif
 #ifdef MP_OFFLINE
     cu.tried = 1;                                         /* tests: never touch the network */
 #endif
     if (!cu.tried) {
         cu.tried = 1;
-        static const char *const names[] = { "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so", NULL };
+        static const char *const names[] = { "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so",
+#ifdef __APPLE__
+                                             "/usr/lib/libcurl.4.dylib",   /* the tests, on a Mac */
+#endif
+                                             NULL };
         void *h = NULL;
         for (int i = 0; names[i] && !h; i++) h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
         if (h) {
@@ -118,6 +126,15 @@ int net_get(const char *url, char **body, size_t *len, size_t max, int timeout_s
     *body = NULL;
     if (len) *len = 0;
     if (!url || strncmp(url, "https://", 8) != 0) return -1;
+#ifdef MP_FAKE_WEB
+    (void)max; (void)timeout_s;                           /* tests: canned answers (tests/sim.c) */
+    extern const char *mp_fake_web(const char *url);
+    const char *ans = mp_fake_web(url);
+    snprintf(g_last_err, sizeof g_last_err, ans ? "" : "offline");
+    if (!ans || !(*body = strdup(ans))) return -1;
+    if (len) *len = strlen(ans);
+    return 200;
+#endif
     if (net_available() != 0) return -1;
     CURL *c = cu.init();
     if (!c) return -1;
@@ -235,7 +252,10 @@ static int lfm_get(const char *url, mj_doc *d, char **body)
     *body = NULL;
     snprintf(g_last_err, sizeof g_last_err, "error %d %s", err, msg);
     if (err == 6 || err == 7) return LFM_NONE;            /* track / artist not found */
-    if (err == 10 || err == 26) return LFM_BADKEY;        /* invalid or suspended API key */
+    switch (err) {                                        /* this key cannot read: invalid, suspended, no rights, */
+    case 4: case 10: case 14: case 15: case 17: case 18: case 26: case 27: return LFM_BADKEY;   /* not subscribed */
+    default: break;
+    }
     return LFM_FAIL;
 }
 
@@ -373,6 +393,87 @@ int lfm_artist_tags(const char *key, const char *artist, lfm_tag_fn fn, void *us
     net_escape(key, ek, sizeof ek);
     snprintf(url, sizeof url, LFM "&method=artist.gettoptags&artist=%s&api_key=%s", ea, ek);
     return tags_from(url, fn, user);
+}
+
+/* ---- Deezer ---------------------------------------------------------------------------- */
+
+/* 0 = a document in *d, 1 = "no data" (unknown id), DZ_FAIL = no answer or over the quota. */
+static int dz_get(const char *url, mj_doc *d, char **body)
+{
+    size_t len;
+    int code = net_get(url, body, &len, 1u << 20, 12);
+    if (!*body) return DZ_FAIL;
+    int st = DZ_FAIL;
+    if (mj_parse(d, *body, len) == 0) {
+        int e = mj_get(d, 0, "error");                    /* errors come with HTTP 200 */
+        if (e < 0 && code == 200) return 0;
+        if (e >= 0) {
+            int err = (int)mj_num(d, mj_get(d, e, "code"));
+            snprintf(g_last_err, sizeof g_last_err, "error %d", err);
+            if (err == 800) st = 1;                       /* "no data"; 4 = too many requests */
+        }
+        mj_free(d);
+    } else if (code == 200) snprintf(g_last_err, sizeof g_last_err, "not JSON");
+    free(*body);
+    *body = NULL;
+    return st;
+}
+
+/* The Deezer id of an artist, 0 = not found, DZ_FAIL. */
+static long long dz_artist_id(const char *artist, dz_same_fn same, void *user)
+{
+    char ea[384], url[512];
+    net_escape(artist, ea, sizeof ea);
+    snprintf(url, sizeof url, "https://api.deezer.com/search/artist?limit=10&q=%s", ea);
+    mj_doc d;
+    char *body;
+    int st = dz_get(url, &d, &body);
+    if (st) return st < 0 ? DZ_FAIL : 0;
+    int arr = mj_get(&d, 0, "data");
+    long long id = 0;
+    double fans = -1;
+    for (int i = 0; i < mj_len(&d, arr); i++) {
+        int e = mj_at(&d, arr, i);
+        char name[160];
+        mj_str(&d, mj_get(&d, e, "name"), name, sizeof name);
+        double f = mj_num(&d, mj_get(&d, e, "nb_fan"));
+        long long v = (long long)mj_num(&d, mj_get(&d, e, "id"));
+        if (!name[0] || v <= 0 || f <= fans || !same(name, user)) continue;
+        id = v;
+        fans = f;
+    }
+    mj_free(&d);
+    free(body);
+    return id;
+}
+
+int dz_related_artists(const char *artist, dz_same_fn same, lfm_artist_fn fn, void *user)
+{
+    if (!artist || !artist[0]) return 0;
+    long long id = dz_artist_id(artist, same, user);
+    if (id == 0) {                                        /* "A feat. B": the first artist alone */
+        char ca[160], ct[8];
+        lfm_clean(artist, "", ca, sizeof ca, ct, sizeof ct);
+        if (ca[0] && strcmp(ca, artist) != 0) id = dz_artist_id(ca, same, user);
+    }
+    if (id <= 0) return (int)id;
+    char url[128];
+    snprintf(url, sizeof url, "https://api.deezer.com/artist/%lld/related?limit=20", id);
+    mj_doc d;
+    char *body;
+    int st = dz_get(url, &d, &body);
+    if (st) return st < 0 ? DZ_FAIL : 0;
+    int arr = mj_get(&d, 0, "data"), len = mj_len(&d, arr), n = 0;
+    for (int i = 0; i < len; i++) {
+        char name[160];
+        mj_str(&d, mj_get(&d, mj_at(&d, arr, i), "name"), name, sizeof name);
+        if (!name[0]) continue;
+        n++;
+        if (fn(name, 1.0 - 0.5 * i / len, user)) break;
+    }
+    mj_free(&d);
+    free(body);
+    return n;
 }
 
 int lfm_tag_is_noise(const char *tag)

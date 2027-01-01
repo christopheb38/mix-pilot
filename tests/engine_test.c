@@ -391,6 +391,40 @@ static void pdbfile(void)
     free(g.b);
 }
 
+/* Related artists: count in both directions, never for the same artist, never make an unmixable
+ * tempo mixable, and a known transition still matters more. */
+static void related_artists(void)
+{
+    nt_lib L;
+    nt_lib_init(&L, 16);
+    int a = nt_lib_add(&L, 0, 1, "One", "Ann", "", "Am", 124, 300);
+    int b = nt_lib_add(&L, 0, 2, "Two", "Bob", "", "Am", 124, 300);
+    int c = nt_lib_add(&L, 0, 3, "Three", "Cid", "", "Am", 124, 300);
+    int d = nt_lib_add(&L, 0, 4, "Four", "Ann", "", "Am", 124, 300);
+    int e = nt_lib_add(&L, 0, 5, "Five", "Bob", "", "Am", 170, 300);
+    nt_ctx ctx = { NT_FLOW_SMOOTH, 0, NULL };
+    nt_reason r;
+    float base = nt_score(&L, &ctx, a, 0, b, &r), slow = nt_score(&L, &ctx, a, 0, e, NULL);
+    CHECK(!r.by_artist && r.sim == 0);
+    nt_pair_set(&L.arel, L.t[a].aident, 0, 1);
+    nt_pair_set(&L.arel, L.t[a].aident, L.t[b].aident, 0.6f);
+    nt_pair_set(&L.arel, L.t[a].aident, L.t[d].aident, 0.6f);
+    float with = nt_score(&L, &ctx, a, 0, b, &r);
+    CHECK(r.by_artist && with > base && with < base + 0.1f);
+    CHECK(nt_score(&L, &ctx, b, 0, a, &r) > base && r.by_artist);      /* the other way round */
+    nt_score(&L, &ctx, a, 0, c, &r);
+    CHECK(!r.by_artist);
+    nt_score(&L, &ctx, a, 0, d, &r);
+    CHECK(!r.by_artist);                                               /* the same artist */
+    CHECK(slow > 0 || nt_score(&L, &ctx, a, 0, e, NULL) == 0);
+    nt_pair_add(&L.pairs, L.t[a].ident, L.t[c].ident, 3);
+    CHECK(nt_score(&L, &ctx, a, 0, c, NULL) > with);
+    nt_pair_set(&L.sim, L.t[a].ident, L.t[b].ident, 0.9f);             /* a track match wins */
+    nt_score(&L, &ctx, a, 0, b, &r);
+    CHECK(!r.by_artist && r.sim > 0.8f);
+    nt_lib_free(&L);
+}
+
 static void lastfm_names(void)
 {
     char a[160], t[200];
@@ -417,6 +451,7 @@ int main(void)
     json();
     pdbfile();
     lastfm_names();
+    related_artists();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

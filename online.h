@@ -44,6 +44,14 @@ int lfm_track_tags(const char *key, const char *artist, const char *title, lfm_t
                    void *user);
 int lfm_artist_tags(const char *key, const char *artist, lfm_tag_fn fn, void *user);
 
+/* Deezer's public API (https://developers.deezer.com/api), no key: the artists related to one.
+ * Looks the artist up by name, keeps only an exact match (same(name, user) != 0; the most
+ * followed one), then calls fn for each related artist, closest first, match 1..0.5.
+ * Returns their number, 0 = Deezer does not know the artist, DZ_FAIL = no answer. */
+#define DZ_FAIL (-1)
+typedef int (*dz_same_fn)(const char *name, void *user);
+int dz_related_artists(const char *artist, dz_same_fn same, lfm_artist_fn fn, void *user);
+
 /* Tags that say nothing about style ("seen live", "favorites", years...): 1 = skip it. */
 int lfm_tag_is_noise(const char *tag);
 
