@@ -31,7 +31,7 @@
 # otherwise exported, which the deck refuses. A C-only build is unchanged by any of this.
 
 MOD_ID          := mix-pilot
-SRCS            := mix-pilot.c engine.c online.c minijson.c pdb.c
+SRCS            := mix-pilot.c engine.c online.c pdb.c
 AZ_SDK_INCLUDE  ?= ../include
 AZ_SDK          ?= ..
 MAX_REDRAWS     ?= 8          # the most repaints a second your tick asks for
@@ -112,10 +112,10 @@ clean:
 engine-test:
 	@mkdir -p $(OUT)
 	$(TEST_CC) -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-	    -o $(OUT)/engine_test tests/engine_test.c engine.c minijson.c pdb.c online.c -lm -ldl -lpthread
+	    -o $(OUT)/engine_test tests/engine_test.c engine.c pdb.c -lm
 	$(OUT)/engine_test
 
-SIM_FLAGS := -DMP_FAKE_WEB -DMP_FAKE_POST='"/tmp/mixpilot-fake/posted.txt"' -DSETTLE_S=1.5 -DREF_STABLE_S=0.3 -DLIB_RETRY_S=1.0 \
+SIM_FLAGS := -DMP_OFFLINE -DMP_FAKE_POST='"/tmp/mixpilot-fake/posted.txt"' -DSETTLE_S=1.5 -DREF_STABLE_S=0.3 -DLIB_RETRY_S=1.0 \
     -DMP_MOUNTS='"/tmp/mixpilot-fake/mounts"' -DMP_MEDIA='"/tmp/mixpilot-fake/media/usb"' \
     -DMP_SYSBLOCK='"/tmp/mixpilot-fake/sys/class/block"'
 
@@ -143,12 +143,11 @@ pdbdump:
 	@mkdir -p $(OUT)
 	$(TEST_CC) -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $(OUT)/pdbdump tests/pdbdump.c pdb.c
 
-# The real network path, against Last.fm with a key that cannot be valid: from 3 threads at
-# once, under AddressSanitizer. It must not crash and must report a refused key (or, without
-# internet, a network failure). Needs libcurl (libcurl.so.4) and a connection.
+# The real network path: the community pairings file, from 3 threads at once, under
+# AddressSanitizer. Needs libcurl and a connection (without one it only must not crash).
 .PHONY: net-test
 net-test:
 	@mkdir -p $(OUT)
 	$(TEST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-	    -o $(OUT)/net_test tests/net_test.c online.c minijson.c -ldl -lpthread
+	    -o $(OUT)/net_test tests/net_test.c online.c -ldl -lpthread
 	$(OUT)/net_test

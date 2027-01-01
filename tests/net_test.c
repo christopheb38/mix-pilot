@@ -1,39 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * The network path for real: Last.fm with an impossible key, from 3 threads.  make net-test */
+ * The network path for real: the community pairings file, from 3 threads.  make net-test */
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "../online.h"
 
-static int results[3];
+#define URL "https://raw.githubusercontent.com/christopheb38/mix-pilot-pairings/main/pairings.tsv"
 
-static int on_tag(const char *tag, int count, void *u) { (void)tag; (void)count; (void)u; return 0; }
+static int results[3], good[3];
 
 static void *worker(void *arg)
 {
     int i = (int)(long)arg;
-    results[i] = lfm_track_tags("00000000000000000000000000000000", "La Bouche",
-                                "Be My Lover (Extended Mix By Fuvi Clan)", on_tag, NULL);
+    char *body = NULL;
+    size_t len = 0;
+    results[i] = net_get(URL, &body, &len, 4u << 20, 20);
+    good[i] = results[i] == 200 && body && strlen(body) == len && strchr(body, '\t');
+    free(body);
     return NULL;
-}
-
-static int exact(const char *name, void *u) { return strcasecmp(name, u) == 0; }
-static int show(const char *name, double m, void *u) { (void)u; if (m > 0.85) printf(" %s,", name); return 0; }
-
-/* Deezer for real: known artists give related ones, an invented one gives none. */
-static int deezer(void)
-{
-    static char *const who[] = { "La Bouche", "Daddy Yankee", "Fisher", "Zzqx Nobody Vvkw" };
-    int bad = 0;
-    for (int i = 0; i < 4; i++) {
-        printf("  deezer %s:", who[i]);
-        int n = dz_related_artists(who[i], exact, show, who[i]);
-        printf(" %d%s%s\n", n, n < 0 ? " " : "", n < 0 ? net_last_error() : "");
-        if (n != DZ_FAIL && (i < 3 ? n < 5 : n != 0)) bad = 1;   /* no answer is not a bug here */
-    }
-    return bad;
 }
 
 int main(void)
@@ -47,11 +33,12 @@ int main(void)
     for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
     int bad = 0;
     for (int i = 0; i < 3; i++) {
-        printf("  thread %d: %d (%s)\n", i, results[i],
-               results[i] == LFM_BADKEY ? "key refused" : results[i] == LFM_FAIL ? "no answer" : "?");
-        if (results[i] != LFM_BADKEY && results[i] != LFM_FAIL) bad = 1;
+        printf("  thread %d: %d\n", i, results[i]);
+        if (results[i] != -1 && !good[i]) bad = 1;        /* -1: no internet here, not a bug */
     }
-    bad |= deezer();
+    char *b = NULL;                                       /* http and a tiny limit are refused */
+    if (net_get("http://example.com/", &b, NULL, 1000, 5) != -1 || b) bad = 1;
+    if (net_get(URL, &b, NULL, 10, 10) != -1 || b) bad = 1;
     printf("  last error: %s\nnet-test: %s\n", net_last_error(), bad ? "FAILED" : "ok");
     return bad;
 }

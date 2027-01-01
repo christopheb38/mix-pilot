@@ -8,9 +8,8 @@
  *
  *   key     harmonic distance on the Camelot wheel
  *   bpm     tempo distance, half and double time included
- *   style   genre tags (Last.fm, when online) and the playlists the two tracks share
- *   sim     Last.fm "similar track" match for the pair (listener co-occurrence), or the two
- *           artists being related (Deezer), in either direction
+ *   style   the rekordbox genre and the playlists the two tracks share
+ *   sim     the two artists are related (the same people listen to both; assets/artists.tsv)
  *   pair    transitions actually played: by you (learned on the deck) and by the
  *           community (a pairings file shipped with the mod or fetched from a URL)
  *
@@ -25,8 +24,7 @@
 
 #define NT_MAX_TRACKS 20000
 #define NT_TRACK_PL 12      /* playlists remembered per track */
-#define NT_TRACK_TAGS 8     /* genre tags remembered per track */
-#define NT_MAX_TAGS 512     /* tag vocabulary */
+#define NT_MAX_TAGS 512     /* genre vocabulary */
 #define NT_MAX_RESULTS 10
 
 /* ---- small helpers, exposed for the tests and the mod -------------------------------- */
@@ -61,13 +59,11 @@ typedef struct nt_track {
     uint32_t aident;        /* nt_ident(artist, ""): same primary artist */
     int8_t stick;           /* 0 = USB 1, 1 = USB 2 */
     int8_t camelot;         /* nt_camelot, -1 unknown */
-    uint8_t npl, ntags;
+    uint8_t npl;
     float bpm;              /* native BPM, 0 unknown */
     float len_s;
     uint32_t title, artist, album, where;   /* offsets in the string pool; where = first playlist */
     uint16_t pl[NT_TRACK_PL];               /* playlist indexes (lib-wide) */
-    uint16_t tag[NT_TRACK_TAGS];            /* tag indexes */
-    uint8_t tagw[NT_TRACK_TAGS];            /* tag weights 1..100 */
     uint16_t genre;                         /* rekordbox genre: tag index + 1, 0 none */
     uint8_t rating, color;                  /* rekordbox stars (0..5) and color (0 none) */
 } nt_track;
@@ -88,8 +84,7 @@ typedef struct nt_lib {
     int ntags;
     int npl;                /* playlists seen */
     nt_pairmap pairs;       /* transitions played: count */
-    nt_pairmap sim;         /* Last.fm similarity: match 0..1 */
-    nt_pairmap arel;        /* related artists (Deezer): (aident, aident) -> 0..1; (aident, 0) = looked up */
+    nt_pairmap arel;        /* related artists: (aident, aident) -> 0..1, read in both directions */
     nt_pairmap byid;        /* (stick + 1, id) -> index + 1 */
 } nt_lib;
 
@@ -103,13 +98,11 @@ void nt_lib_in_playlist(nt_lib *L, int i, int pl, const char *name);
 const char *nt_str(const nt_lib *L, uint32_t off);
 /* Tag vocabulary index for a tag name (added when new), -1 when the vocabulary is full. */
 int nt_tag_index(nt_lib *L, const char *tag);
-/* Sets track i's rekordbox genre (kept beside the web tags, which replace only each other). */
+/* Sets track i's rekordbox genre. */
 void nt_set_genre(nt_lib *L, int i, const char *genre);
 /* How sorted a copy is (playlists, stars, color): of two copies of one song, the more sorted
  * one is suggested. */
 int nt_curation(const nt_track *t);
-/* Sets the tags of every track with this identity (weights 1..100). */
-void nt_set_tags(nt_lib *L, uint32_t ident, const int *tag, const int *w, int n);
 /* Finds a track: by stick + id first, then by identity. -1 = not in the library. */
 int nt_find(const nt_lib *L, int stick, uint32_t id, uint32_t ident);
 
@@ -136,7 +129,6 @@ typedef struct nt_reason {
     int rule;                   /* NT_RULE_*: the harmonic mixing rule */
     int pair_count;             /* times this transition was played (you + community) */
     int shared_tag;             /* best shared tag index, -1 none */
-    int by_artist;              /* 1 = sim comes from related artists, not from the track itself */
 } nt_reason;
 
 /* Transition score from track `from` played at tempo from_bpm (0 = its native BPM) to `to`. */

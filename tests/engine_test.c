@@ -5,9 +5,7 @@
 #include <string.h>
 
 #include "../engine.h"
-#include "../minijson.h"
 #include "../pdb.h"
-#include "../online.h"
 #include "pdbgen.h"
 
 static int fails, checks;
@@ -153,10 +151,8 @@ static void ranking(void)
     nt_lib_in_playlist(&L, good, 0, "Deep");
     nt_lib_in_playlist(&L, key_bad, 1, "Peak");
     nt_pair_add(&L.pairs, L.t[a].ident, L.t[known].ident, 3);
-    int tags[2] = { nt_tag_index(&L, "Deep House"), nt_tag_index(&L, "house") };
-    int w[2] = { 100, 60 };
-    nt_set_tags(&L, L.t[a].ident, tags, w, 2);
-    nt_set_tags(&L, L.t[good].ident, tags, w, 2);
+    nt_set_genre(&L, a, "Deep House");
+    nt_set_genre(&L, good, "deep house");
 
     nt_ctx c = { NT_FLOW_SMOOTH, 1, NULL };
     int out[NT_MAX_RESULTS];
@@ -269,33 +265,6 @@ static void big(void)
     nt_lib_free(&L);
 }
 
-static void json(void)
-{
-    const char *doc = "{\"similartracks\":{\"track\":[{\"name\":\"Song \\u00e9\",\"match\":0.83,"
-                      "\"artist\":{\"name\":\"X\"}},{\"name\":\"B\",\"match\":\"0.5\",\"artist\":{\"name\":\"Y\"}}]}}";
-    mj_doc d;
-    CHECK(mj_parse(&d, doc, strlen(doc)) == 0);
-    int arr = mj_path(&d, 0, "similartracks.track");
-    CHECK(arr >= 0 && mj_len(&d, arr) == 2);
-    int e0 = mj_at(&d, arr, 0);
-    char s[64];
-    mj_str(&d, mj_get(&d, e0, "name"), s, sizeof s);
-    CHECK(strcmp(s, "Song \xc3\xa9") == 0);
-    CHECK(fabs(mj_num(&d, mj_get(&d, e0, "match")) - 0.83) < 1e-9);
-    CHECK(fabs(mj_num(&d, mj_get(&d, mj_at(&d, arr, 1), "match")) - 0.5) < 1e-9);
-    mj_str(&d, mj_path(&d, e0, "artist.name"), s, sizeof s);
-    CHECK(strcmp(s, "X") == 0);
-    CHECK(mj_get(&d, e0, "nope") < 0);
-    mj_free(&d);
-    CHECK(mj_parse(&d, "{\"a\":[1,2", 9) != 0);
-    mj_free(&d);
-    const char *one = "{\"toptags\":{\"tag\":{\"name\":\"house\",\"count\":100}}}";   /* object, not array */
-    CHECK(mj_parse(&d, one, strlen(one)) == 0);
-    int tg = mj_path(&d, 0, "toptags.tag");
-    CHECK(mj_len(&d, tg) == 1 && mj_at(&d, tg, 0) == tg);
-    mj_free(&d);
-}
-
 /* ---- export.pdb ---------------------------------------------------------------------- */
 
 struct pdbseen {
@@ -404,38 +373,21 @@ static void related_artists(void)
     int e = nt_lib_add(&L, 0, 5, "Five", "Bob", "", "Am", 170, 300);
     nt_ctx ctx = { NT_FLOW_SMOOTH, 0, NULL };
     nt_reason r;
-    float base = nt_score(&L, &ctx, a, 0, b, &r), slow = nt_score(&L, &ctx, a, 0, e, NULL);
-    CHECK(!r.by_artist && r.sim == 0);
-    nt_pair_set(&L.arel, L.t[a].aident, 0, 1);
+    float base = nt_score(&L, &ctx, a, 0, b, &r);
+    CHECK(r.sim == 0);
     nt_pair_set(&L.arel, L.t[a].aident, L.t[b].aident, 0.6f);
     nt_pair_set(&L.arel, L.t[a].aident, L.t[d].aident, 0.6f);
     float with = nt_score(&L, &ctx, a, 0, b, &r);
-    CHECK(r.by_artist && with > base && with < base + 0.1f);
-    CHECK(nt_score(&L, &ctx, b, 0, a, &r) > base && r.by_artist);      /* the other way round */
+    CHECK(r.sim > 0.5f && with > base && with < base + 0.1f);
+    CHECK(nt_score(&L, &ctx, b, 0, a, &r) > base && r.sim > 0.5f);     /* the other way round */
     nt_score(&L, &ctx, a, 0, c, &r);
-    CHECK(!r.by_artist);
+    CHECK(r.sim == 0);
     nt_score(&L, &ctx, a, 0, d, &r);
-    CHECK(!r.by_artist);                                               /* the same artist */
-    CHECK(slow > 0 || nt_score(&L, &ctx, a, 0, e, NULL) == 0);
+    CHECK(r.sim == 0);                                                 /* the same artist */
+    CHECK(nt_score(&L, &ctx, a, 0, e, NULL) == 0);                     /* 124 -> 170: not mixable */
     nt_pair_add(&L.pairs, L.t[a].ident, L.t[c].ident, 3);
     CHECK(nt_score(&L, &ctx, a, 0, c, NULL) > with);
-    nt_pair_set(&L.sim, L.t[a].ident, L.t[b].ident, 0.9f);             /* a track match wins */
-    nt_score(&L, &ctx, a, 0, b, &r);
-    CHECK(!r.by_artist && r.sim > 0.8f);
     nt_lib_free(&L);
-}
-
-static void lastfm_names(void)
-{
-    char a[160], t[200];
-    lfm_clean("La Bouche", "Be My Lover (Extended Mix By Fuvi Clan)", a, sizeof a, t, sizeof t);
-    CHECK(strcmp(a, "La Bouche") == 0 && strcmp(t, "Be My Lover") == 0);
-    lfm_clean("Ozuna Feat. Manuel Turizo", "Vaina Loca [Extended Mix]", a, sizeof a, t, sizeof t);
-    CHECK(strcmp(a, "Ozuna") == 0 && strcmp(t, "Vaina Loca") == 0);
-    lfm_clean("Daddy Yankee & Katy Perry ft Snow", "Con Calma - Club Mix", a, sizeof a, t, sizeof t);
-    CHECK(strcmp(a, "Daddy Yankee") == 0 && strcmp(t, "Con Calma") == 0);
-    lfm_clean("Don Omar, Tego Calderon", "(Intro)", a, sizeof a, t, sizeof t);
-    CHECK(strcmp(a, "Don Omar") == 0 && strcmp(t, "(Intro)") == 0);   /* nothing left: keep it */
 }
 
 int main(void)
@@ -448,9 +400,7 @@ int main(void)
     ranking();
     energy();
     big();
-    json();
     pdbfile();
-    lastfm_names();
     related_artists();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

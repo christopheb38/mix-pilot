@@ -28,7 +28,7 @@ jobs:
         run: make sim TEST_CC=clang AZ_SDK_INCLUDE=.azmod-sdk/include
       - name: Simulation, built like the deck (GCC, -O2, _FORTIFY_SOURCE=2, ASan)
         run: make sim-fortify TEST_CC=gcc AZ_SDK_INCLUDE=.azmod-sdk/include
-      - name: Network path (real Last.fm, impossible key, 3 threads, ASan)
+      - name: Network path (the community file, 3 threads, ASan)
         run: make net-test TEST_CC=gcc
       - name: SDK harness
         run: make test AZ_SDK=.azmod-sdk AZ_SDK_INCLUDE=.azmod-sdk/include

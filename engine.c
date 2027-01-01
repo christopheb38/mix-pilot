@@ -370,7 +370,6 @@ void nt_lib_free(nt_lib *L)
     free(L->t);
     if (L->pool) free(L->pool - sizeof(plsizes));
     nt_pair_free(&L->pairs);
-    nt_pair_free(&L->sim);
     nt_pair_free(&L->arel);
     nt_pair_free(&L->byid);
     memset(L, 0, sizeof *L);
@@ -480,60 +479,7 @@ void nt_set_genre(nt_lib *L, int i, const char *genre)
     if (ix >= 0) L->t[i].genre = (uint16_t)(ix + 1);
 }
 
-void nt_set_tags(nt_lib *L, uint32_t ident, const int *tag, const int *w, int n)
-{
-    if (n > NT_TRACK_TAGS) n = NT_TRACK_TAGS;
-    for (int i = 0; i < L->n; i++) {
-        nt_track *t = &L->t[i];
-        if (t->ident != ident) continue;
-        int k = 0;
-        for (int j = 0; j < n; j++) {
-            if (tag[j] < 0 || tag[j] >= L->ntags) continue;
-            t->tag[k] = (uint16_t)tag[j];
-            t->tagw[k] = (uint8_t)(w[j] < 1 ? 1 : w[j] > 100 ? 100 : w[j]);
-            k++;
-        }
-        t->ntags = (uint8_t)k;
-    }
-}
-
 /* ---- scoring ------------------------------------------------------------------------- */
-
-/* A track's style vector: its web tags plus its rekordbox genre (weight 100) when that genre
- * is not already one of the tags. Returns the count (at most NT_TRACK_TAGS + 1). */
-static int style_vec(const nt_track *t, int *tag, float *w)
-{
-    int n = 0, has_genre = 0;
-    for (int i = 0; i < t->ntags; i++) {
-        tag[n] = t->tag[i];
-        w[n++] = t->tagw[i];
-        if (t->genre && t->tag[i] == t->genre - 1) has_genre = 1;
-    }
-    if (t->genre && !has_genre) {
-        tag[n] = t->genre - 1;
-        w[n++] = 100;
-    }
-    return n;
-}
-
-static float tag_cosine(const nt_track *a, const nt_track *b, int *best)
-{
-    int ta[NT_TRACK_TAGS + 1], tb[NT_TRACK_TAGS + 1];
-    float wa[NT_TRACK_TAGS + 1], wb[NT_TRACK_TAGS + 1], dot = 0, na = 0, nb = 0, top = 0;
-    int ka = style_vec(a, ta, wa), kb = style_vec(b, tb, wb);
-    *best = -1;
-    for (int i = 0; i < ka; i++) na += wa[i] * wa[i];
-    for (int j = 0; j < kb; j++) nb += wb[j] * wb[j];
-    for (int i = 0; i < ka; i++)
-        for (int j = 0; j < kb; j++)
-            if (ta[i] == tb[j]) {
-                float p = wa[i] * wb[j];
-                dot += p;
-                if (p > top) { top = p; *best = ta[i]; }
-            }
-    if (na <= 0 || nb <= 0) return 0;
-    return dot / sqrtf(na * nb);
-}
 
 /* Playlists shared, weighted so that a huge "All tracks" playlist says little. */
 static float playlist_overlap(const nt_lib *L, const nt_track *a, const nt_track *b)
@@ -572,20 +518,18 @@ float nt_score(const nt_lib *L, const nt_ctx *c, int from, double from_bpm, int 
     float pc = nt_pair_get(&L->pairs, a->ident, b->ident);
     r->pair_count = (int)(pc + 0.5f);
     r->pair = pc > 0 ? 1.0f - expf(-pc / 1.5f) : 0.0f;
-    r->sim = nt_pair_get(&L->sim, a->ident, b->ident);
-    if (r->bpm < 0.02f && r->pair <= 0 && r->sim <= 0) return 0;   /* not mixable: cheap exit */
-    if (L->arel.n && a->artist && b->artist && a->aident != b->aident) {
-        float ar = fmaxf(nt_pair_get(&L->arel, a->aident, b->aident), nt_pair_get(&L->arel, b->aident, a->aident));
-        if (ar > r->sim) { r->sim = ar; r->by_artist = 1; }
-    }
+    if (r->bpm < 0.02f && r->pair <= 0) return 0;   /* not mixable: cheap exit */
+    if (L->arel.n && a->artist && b->artist && a->aident != b->aident)
+        r->sim = fmaxf(nt_pair_get(&L->arel, a->aident, b->aident), nt_pair_get(&L->arel, b->aident, a->aident));
 
     r->key = nt_key_score(a->camelot, b->camelot, &r->step);
     r->rule = nt_key_rule(a->camelot, b->camelot);
 
-    float cos = ((a->ntags || a->genre) && (b->ntags || b->genre)) ? tag_cosine(a, b, &r->shared_tag) : -1;
+    float same = a->genre && b->genre ? (float)(a->genre == b->genre) : -1;   /* -1: a genre is missing */
+    if (same > 0) r->shared_tag = a->genre - 1;
     float pl = playlist_overlap(L, a, b);
-    if (cos >= 0 && pl >= 0) r->style = 0.65f * cos + 0.35f * fminf(1.0f, pl * 1.5f);
-    else if (cos >= 0) r->style = cos;
+    if (same >= 0 && pl >= 0) r->style = 0.65f * same + 0.35f * fminf(1.0f, pl * 1.5f);
+    else if (same >= 0) r->style = same;
     else if (pl >= 0) r->style = fminf(1.0f, pl * 1.5f);
     else r->style = 0.35f;
 
@@ -762,8 +706,6 @@ void nt_reason_str(const nt_lib *L, const nt_reason *r, int from, int to, char *
         o += (size_t)snprintf(buf + o, n - o, "  %s", L->tags[r->shared_tag]);
     if (o < n && r->pair_count > 0)
         o += (size_t)snprintf(buf + o, n - o, "  mixed %dx", r->pair_count);
-    else if (o < n && r->by_artist)
+    else if (o < n && r->sim > 0)
         o += (size_t)snprintf(buf + o, n - o, "  similar artist");
-    else if (o < n && r->sim >= 0.15f)
-        o += (size_t)snprintf(buf + o, n - o, "  similar %d%%", (int)(r->sim * 100 + 0.5f));
 }

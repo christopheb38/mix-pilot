@@ -30,8 +30,10 @@ from your own sets.
 - **Known transitions**: the transitions you play are remembered and suggested again, and every
   deck shares the [community pairings file](https://github.com/christopheb38/mix-pilot-pairings):
   transitions DJs really play, contributed by Mix Pilot users.
-- **Works offline.** With a Last.fm API key (Last.fm now asks for a paid Pro account) and
-  WiFi, it also uses style tags and "similar tracks" from Last.fm.
+- **Related artists**: it knows which artists the same people listen to, from a list that ships
+  with the mod.
+- **Works offline**, with no account and no API key. WiFi only brings the latest community file
+  and lets you share.
 - **Five languages**: English, French, Spanish, German, Italian.
 
 > [!NOTE]
@@ -48,7 +50,7 @@ from your own sets.
 - [Using Mix Pilot](#using-mix-pilot)
 - [How a suggestion is chosen](#how-a-suggestion-is-chosen)
 - [Settings](#settings)
-- [Last.fm (optional)](#lastfm-optional)
+- [Related artists](#related-artists)
 - [Known transitions and the pairings file](#known-transitions-and-the-pairings-file)
 - [Where Mix Pilot finds your library](#where-mix-pilot-finds-your-library)
 - [Files on the USB stick](#files-on-the-usb-stick)
@@ -65,8 +67,8 @@ from your own sets.
 
 - An XDJ-AZ running **AZ-MODS 1.2.3 or newer** ([install guide](https://github.com/Kyle-Hosman/xdj-az-mods#install)).
 - A USB stick exported with **rekordbox**, with your music analyzed (BPM and key).
-- Optional: the deck on **WiFi**, to download the community pairings file; and a **Last.fm API
-  key** (paid [Last.fm Pro](#lastfm-optional) account), for style tags and similar tracks.
+- Optional: the deck on **WiFi**, to download the community pairings file and to share your
+  transitions.
 
 <br>
 
@@ -122,13 +124,13 @@ MIX PILOT - NEXT   After D1: Every Single Day (Extended Mix)  130.0 8A    [Smoot
 |  1  Infinity 2008 (Extended Mix) - Guru Josh Project     128.0  8A   8A>8A Perfect  -1.5%  eurodance   in Eurodance
 |  2  People Hold On (Extended Mix) - Mike Candys          128.0  9A   8A>9A +1 Mix  -1.5%  eurodance   in Eurodance
 ...
-1430 tracks (pdb)  -  12 transitions known  -  Last.fm on
+1430 tracks (pdb)  -  12 transitions known  -  318 artists linked
 ```
 
 Each suggestion shows its title and artist, its BPM and Camelot key, and why it was chosen: the
 key move and its harmonic mixing rule (`8A>10A Energy Boost`, see
-[the rules](#harmonic-mixing-rules)), the pitch change needed (`-1.5%`), a shared genre or tag, `mixed 3x` when
-it is a transition you have played, `similar 65%` when Last.fm links the two tracks, and **the
+[the rules](#harmonic-mixing-rules)), the pitch change needed (`-1.5%`), a shared genre, `mixed 3x` when
+it is a transition you have played, `similar artist` when the two artists are related, and **the
 playlist where you will find it** (`in Eurodance`).
 
 The colored bar on the left is the match quality: **green** very good, **yellow** good,
@@ -157,7 +159,7 @@ Tracks loaded on the other decks and tracks already played in this session are n
 
 ### The Mix Pilot page
 
-**Mod Menu > Mix Pilot** opens the mod's page: every setting, the Last.fm key, Reload library,
+**Mod Menu > Mix Pilot** opens the mod's page: every setting, Share my transitions, Reload library,
 and **Show suggestions** for the list in full screen (turn the knob there to change the
 energy tab, click to switch Next tracks / Chain). Turn the knob to pick a row and click (or tap
 the row) to change it. **BACK** returns.
@@ -173,8 +175,8 @@ Every track in your library is scored as a next track for the playing one:
 | **Key** | 24% | How well the keys mix, by the [harmonic mixing rules](#harmonic-mixing-rules) |
 | **Tempo** | 24% | The pitch change needed, half and double time included |
 | **Known transition** | 22% | How often this exact transition was played: by you (learned on the deck) and by the community |
-| **Style** | 18% | rekordbox genre, Last.fm tags, and the playlists both tracks are in (a huge "all tracks" playlist counts for little) |
-| **Similarity** | 12% | Last.fm "similar tracks": people who listen to one also listen to the other |
+| **Style** | 18% | rekordbox genre, and the playlists both tracks are in (a huge "all tracks" playlist counts for little) |
+| **Related artists** | 12% | The same people listen to both artists (see [Related artists](#related-artists)) |
 
 ### Harmonic mixing rules
 
@@ -223,77 +225,38 @@ All settings are on the Mix Pilot page (**Mod Menu > Mix Pilot**) and are kept b
 | **Learn my transitions** | On, Off | On |
 | **Learn from rekordbox history** | On, Off: also count the transitions in the play histories saved on the stick (see below) | Off |
 | **Share automatically** | On, Off: send your new transitions to the community file by themselves when online (see below) | Off |
-| **Online (Last.fm)** | On, Off (Off: no network access at all) | On |
+| **Online (community)** | On, Off (Off: no network access at all) | On |
 | **Language** | English, Francais, Espanol, Deutsch, Italiano | English |
-| **Last.fm key** | your API key, typed on a 0-9 / a-f keypad | none |
 | **Share my transitions** | sends your new transitions to the community file, after asking; the row shows how many are new | |
 | **Reload library** | reads the library, `config.txt` and the pairings files again; the row shows `reading...`, then `OK - <number of tracks>` | |
 
 <br>
 
-## Last.fm (optional)
+## Related artists
 
-Last.fm adds **style tags** (house, reggaeton, eurodance...) and **similar tracks** to the
-scoring. Everything else works without it: key, tempo, rekordbox genre, playlists and known
-transitions.
+`assets/artists.tsv` ships with the mod: thousands of artists, each with the artists closest to
+it. When the artist of a suggestion is related to the one playing, the track moves up and shows
+`similar artist`. The status line says how many artists of **your** library are linked to another one
+(`318 artists linked`).
 
-> [!IMPORTANT]
-> **Last.fm is no longer free for this.** Since 1 December 2026, [Last.fm asks for an active Pro
-> account](https://www.last.fm/api/tos) (a paid subscription) to create an API key and to read its
-> data, which is what Mix Pilot does. A key made earlier needs a Pro account too. Answers already
-> cached on your stick are still used.
+- It is a file, not a service: no account, no key, no WiFi, and **the artists you play never leave
+  the deck**.
+- It comes from [ListenBrainz](https://listenbrainz.org), the open listening data of the
+  [MetaBrainz Foundation](https://metabrainz.org) (CC0): artists the same people listen to in one
+  session. It leans towards what DJs play.
+- It compares artists, not tracks, and little-known artists may be missing. Those tracks are
+  still scored by key, tempo, genre, playlists and known transitions.
 
-### 1. Get an API key (Last.fm Pro account)
-
-1. Sign in at [last.fm](https://www.last.fm) with a Pro account.
-2. Open <https://www.last.fm/api/account/create> and fill in the form: any application name
-   (for example `Mix Pilot`) and description. The callback URL and homepage can stay empty.
-3. Last.fm shows two values. Keep the **API key**: 32 characters, digits and the letters a to f.
-   You do **not** need the "Shared secret". You can find your key again at
-   <https://www.last.fm/api/accounts>.
-
-### 2. Enter it, on the deck or on a computer
-
-**On the deck (easiest):** **Mod Menu > Mix Pilot > Last.fm key**. A 16-key pad (0-9, a-f)
-opens. Turn the knob to pick a key and click to type it, or tap the keys. **Delete** removes the
-last character, **Clear all** empties the field, **OK** saves, **Cancel** (or BACK) leaves
-without saving. The row then shows the start and end of your key (`1a2b...9f`). Saving an empty
-key removes it.
-
-**On a computer:** Mix Pilot creates `MODS/community-mods/mix-pilot/data/config.txt` on your
-USB stick the first time it runs. Open it with a text editor and put your key after the equals
-sign:
-
-```
-lastfm_api_key=0123456789abcdef0123456789abcdef
-```
-
-Put the stick back in the deck and choose **Reload library**. A key typed on the deck takes
-precedence over the one in the file.
-
-### 3. Check that it works
-
-The status line at the bottom of the panel says:
-
-| Status | Meaning |
-|---|---|
-| `Last.fm on` | working |
-| `Last.fm: no key (optional)` | no key: everything else works (the network part of the deck is ready) |
-| `Last.fm: key refused` | Last.fm rejected the key: check it, character by character, and that its account is Pro |
-| `Last.fm unreachable (...)` | no answer; the reason follows, for example a network error code or a Last.fm error. Check the deck's WiFi, and that the key's account is Pro |
-| `offline` | the deck has no network library |
-| `online off` | the **Online (Last.fm)** setting is off |
-
-Mix Pilot asks Last.fm with the **base title** and the **first artist** (`Be My Lover` by `La
-Bouche` for "Be My Lover (Extended Mix By ...)" by "La Bouche feat. ..."). A track Last.fm does
-not know is normal and is not an error. Answers are cached on the stick, so a track looked up
-once stays enriched offline, at a gig without WiFi.
+> [!NOTE]
+> Up to version 1.2, Mix Pilot could use **Last.fm** with an API key. Last.fm now asks for a paid
+> Pro account, so this was replaced. An old key in `config.txt` is ignored: you can delete that
+> line.
 
 <br>
 
 ## Known transitions and the pairings file
 
-Mix Pilot can tell you that "everybody plays B after A". It gets that from four places:
+Mix Pilot can tell you that "everybody plays B after A". It gets that from three places:
 
 1. **Your own sets.** When a track has played for 40 seconds after another one, Mix Pilot writes
    the transition to `my-transitions.tsv` on your stick (turn this off with **Learn my
@@ -305,9 +268,8 @@ Mix Pilot can tell you that "everybody plays B after A". It gets that from four 
    from `export.pdb` (see [Where Mix Pilot finds your library](#where-mix-pilot-finds-your-library)).
 3. **The community pairings file**, shared by every deck:
    [**christopheb38/mix-pilot-pairings**](https://github.com/christopheb38/mix-pilot-pairings).
-   Mix Pilot downloads it at start and on **Reload library** while **Online (Last.fm)** is on
-   (no Last.fm key needed for it), and `assets/pairings.tsv` ships with the mod.
-4. **Last.fm similar tracks** (listener co-occurrence), with a Last.fm key.
+   Mix Pilot downloads it at start and on **Reload library** while **Online (community)** is
+   on, and `assets/pairings.tsv` ships with the mod.
 
 ### Share your transitions with everybody
 
@@ -396,10 +358,9 @@ created by AZ-MODS, kept when the mod is updated, and deleted when the mod is re
 
 | File | Contents |
 |---|---|
-| `config.txt` | `lastfm_api_key=` and `pairings_url=` (created on the first run) |
+| `config.txt` | `pairings_url=` and `share_url=` (created on the first run) |
 | `my-transitions.tsv` | the transitions you played (pairings format, one line each): share it! |
 | `community.tsv` | the community pairings file (or your `pairings_url`), as last downloaded |
-| `lastfm-cache.tsv` | Last.fm answers, so they are not asked twice (reset past 8 MB) |
 | `shared.pos` | how much of `my-transitions.tsv` was already shared (so nothing is sent twice) |
 
 All of these are plain text: you can open, edit, back up or delete them on a computer.
@@ -408,8 +369,7 @@ All of these are plain text: you can open, edit, back up or delete them on a com
 
 ## Network and privacy
 
-- Mix Pilot uses the network **only** with **Online (Last.fm)** on, and only for:
-  - **Last.fm** (`ws.audioscrobbler.com`): the artist and title of tracks, and your API key;
+- Mix Pilot uses the network **only** with **Online (community)** on, and only for:
   - the **community pairings file** on GitHub (`raw.githubusercontent.com`), or the
     `pairings_url` you set in `config.txt` (`off` for none);
   - **only if you share**: your transitions (artist and title pairs, no date, no deck ID) to the
@@ -445,7 +405,7 @@ accented letters, so Mix Pilot writes them without accents.
 **I do not see a new version.** Power-cycle the deck on WiFi, then open Community Mods again.
 
 **I want the deck stock for a gig.** Switch Mix Pilot off under **Mod Menu > Community Mods >
-Installed**, or set **Online (Last.fm)** to Off to keep the suggestions without any network use.
+Installed**, or set **Online (community)** to Off to keep the suggestions without any network use.
 
 <br>
 
@@ -471,14 +431,14 @@ It uses services only: no firmware hooks, no change to controls, LEDs or audio.
 | `engine.c`, `engine.h` | the recommendation engine: Camelot, tempo, style, pair maps, ranking, beam-search chain (pure C, no I/O) |
 | `mix-pilot.c` | the mod: deck watching, library loading, learning, panel, page, settings, diagnostics |
 | `pdb.c`, `pdb.h` | an `export.pdb` (rekordbox DeviceSQL) reader, every read bounds-checked |
-| `online.c`, `online.h` | HTTPS through the deck's libcurl (`dlopen`) and the Last.fm API |
-| `minijson.c`, `minijson.h` | a strict, never-evaluating JSON reader |
+| `online.c`, `online.h` | HTTPS through the deck's libcurl (`dlopen`) |
+| `assets/artists.tsv`, `tools/artists.py` | the related artists, and the script that builds them from ListenBrainz |
 | `i18n.h` | the on-screen text in five languages (plain ASCII) |
 | `tests/` | engine and reader tests, a synthetic `export.pdb`, the end-to-end simulation, the network test |
 
 **Threads**, following the SDK's guidelines: the UI thread (tick, panel, page) never touches
 files or the network; a worker thread reads the library, writes files and scores; a network
-thread talks to Last.fm (at most about 5 requests a second, with a pause when the network is down).
+thread downloads the community file and sends shared transitions.
 
 **Build** (Docker and the SDK; the release workflow does this on every tag):
 
@@ -490,10 +450,10 @@ thread talks to Last.fm (at most about 5 requests a second, with a pause when th
 **Tests** (clang or gcc on macOS or Linux; the `test` workflow runs them all on every push):
 
 ```sh
-make engine-test                                         # engine, export.pdb reader (3000 damaged files), JSON
+make engine-test                                         # engine, export.pdb reader (3000 damaged files)
 make sim AZ_SDK_INCLUDE=<sdk>/include                    # end-to-end simulation, ThreadSanitizer
 make sim-fortify AZ_SDK_INCLUDE=<sdk>/include            # same, built like the deck (-O2, _FORTIFY_SOURCE=2, ASan)
-make net-test                                            # real Last.fm requests, impossible key, 3 threads
+make net-test                                            # the real community file, 3 threads
 make test AZ_SDK=<sdk> AZ_SDK_INCLUDE=<sdk>/include      # the SDK's harness: plain, ASan+UBSan, TSan
 ```
 
@@ -526,6 +486,7 @@ A star on the repository also helps other DJs find it.
 Made by **Christophe B** ([@christopheb38](https://github.com/christopheb38)), built on
 [AZ-MODS](https://github.com/Kyle-Hosman/xdj-az-mods) by Kyle Hosman. The `export.pdb` reader
 follows the format analysis published by [Deep Symmetry](https://djl-analysis.deepsymmetry.org/rekordbox-export-analysis/exports.html).
+Related artists come from [ListenBrainz](https://listenbrainz.org) by the MetaBrainz Foundation.
 
 **Love Mix Pilot? Follow us on Instagram!**
 [@blinkevents38](https://www.instagram.com/blinkevents38/) ·
@@ -537,6 +498,6 @@ follows the format analysis published by [Deep Symmetry](https://djl-analysis.de
 
 GPL-3.0-only, like AZ-MODS and every community mod. See [LICENSE](LICENSE).
 
-Not affiliated with AlphaTheta, Pioneer DJ, rekordbox or Last.fm; trademarks belong to their owners.
+Not affiliated with AlphaTheta, Pioneer DJ, rekordbox or the MetaBrainz Foundation; trademarks belong to their owners.
 Community mods run with full access to the deck: install what you trust, and keep a spare stick
 for trying new mods.

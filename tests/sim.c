@@ -8,7 +8,6 @@
  *   make sim     (builds the mod's sources into this program with short timings)
  */
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,21 +28,6 @@ static int nscreen;
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; fprintf(stderr, "sim:%d: FAIL %s\n", __LINE__, #c); } } while (0)
 
-/* ---- the web: Deezer knows Alpha (related: Mu, Lambda) and nobody else; Last.fm refuses any key */
-static atomic_int web_dz, web_lfm;
-const char *mp_fake_web(const char *url);
-const char *mp_fake_web(const char *url)
-{
-    if (strstr(url, "ws.audioscrobbler.com")) { web_lfm++; return "{\"error\":10,\"message\":\"Invalid API key\"}"; }
-    if (!strstr(url, "//api.deezer.com/")) return NULL;
-    web_dz++;
-    if (strstr(url, "/artist/7/related")) return "{\"data\":[{\"id\":8,\"name\":\"Mu\"},{\"id\":9,\"name\":\"Lambda\"}]}";
-    if (strstr(url, "q=Alpha") && !strstr(url, "q=Alpha2"))
-        return "{\"data\":[{\"id\":5,\"name\":\"Alphaville\",\"nb_fan\":900},{\"id\":7,\"name\":\"Alpha\",\"nb_fan\":20},"
-               "{\"id\":6,\"name\":\"ALPHA\",\"nb_fan\":3}]}";
-    return "{\"data\":[]}";
-}
-
 /* ---- the library ------------------------------------------------------------------------ */
 struct t { uint32_t id; const char *title, *artist, *key; double bpm; int pl; };
 static const struct t LIB[] = {
@@ -63,6 +47,7 @@ static const struct t LIB[] = {
     { 27, "Calm", "Beta2", "E", 100, 3 },             { 28, "Spin", "Gamma2", "Am", 123, 1 },
     { 29, "Drift", "Delta2", "Em", 121, 1 },          { 30, "Ending Che\xcc\x81rie \xc5\x81", "Eps2", "Am", 122, 1 },
 };
+#define FAKE "/tmp/mixpilot-fake"
 #define NLIB ((int)(sizeof LIB / sizeof LIB[0]))
 
 static int lib_ready;   /* 0 = the stick is not readable yet (as at boot) */
@@ -154,7 +139,7 @@ static void surface_show(az_surface *s, int on) { (void)s; (void)on; }
 static void surface_redraw(az_surface *s) { (void)s; }
 static int view(void) { return AZ_VIEW_BROWSE; }
 static const char *data_dir(const char *id) { (void)id; return dir; }
-static const char *no_assets(const char *id) { (void)id; return NULL; }
+static const char *assets_dir(const char *id) { (void)id; return FAKE "/assets"; }
 static void logf_(const char *id, const char *fmt, ...)
 {
     va_list ap;
@@ -227,7 +212,6 @@ static void dump(const char *when)
 
 /* A fake stick for the USB diagnostic: a mounts file, a mount point holding only export.pdb,
  * and a sysfs link that puts the device in the USB 1 port (bus 1-1). */
-#define FAKE "/tmp/mixpilot-fake"
 static void make_fake_stick(void)
 {
     int rc = system("rm -rf " FAKE " && mkdir -p " FAKE "/media/usb/sdz1/PIONEER/rekordbox " FAKE
@@ -251,11 +235,18 @@ int main(void)
     char cfgp[300];                                       /* the relay address, as config.txt sets it */
     snprintf(cfgp, sizeof cfgp, "%s/config.txt", dir);
     FILE *cf = fopen(cfgp, "w");
-    if (cf) { fputs("lastfm_api_key=\npairings_url=off\nshare_url=https://relay.test/submit\n", cf); fclose(cf); }
+    if (cf) { fputs("lastfm_api_key=0123456789abcdef0123456789abcdef\npairings_url=off\nshare_url=https://relay.test/submit\n", cf); fclose(cf); }
+    /* related artists: Alpha - Mu, Lambda (and a stranger); bad numbers and a cut last line are ignored */
+    CHECK(mkdir(FAKE "/assets", 0755) == 0);
+    FILE *af = fopen(FAKE "/assets/artists.tsv", "w");
+    if (af) { fputs("# comment\nStranger\t1,2\nAlpha\t0,2,3,1,99999,-4,x\nMu\t1\nLambda\t\nno tab\nBeta\t1", af); fclose(af); }
+    snprintf(cfgp, sizeof cfgp, "%s/lastfm-cache.tsv", dir);       /* left by an older version */
+    cf = fopen(cfgp, "w");
+    if (cf) fclose(cf);
     CORE = (az_core_v1){ .abi = AZ_MOD_ABI, .size = sizeof(az_core_v1), .log = logf_, .register_screen = register_screen,
                          .draw_header = draw_header, .draw_text = draw_text, .fill_rect = fill_rect, .draw_rect = draw_rect, .color = color,
                          .row_height = row_height, .text_width = text_width, .request_redraw = request_redraw,
-                         .deck_count = deck_count, .data_dir = data_dir, .assets_dir = no_assets,
+                         .deck_count = deck_count, .data_dir = data_dir, .assets_dir = assets_dir,
                          .register_row = register_row, .cfg_get = cfg_get, .cfg_set = cfg_set, .cfg_get_str = cfg_get_str, .cfg_set_str = cfg_set_str, .row_value = row_value, .row_set = row_set,
                          .lib_playlists = lib_playlists, .lib_tracks = lib_tracks, .view = view,
                          .surface_create = surface_create, .surface_place = surface_place,
@@ -296,20 +287,8 @@ int main(void)
     CHECK(!screen_has("Second Wind"));                     /* loaded on deck 2: never suggested */
     CHECK(!screen_has("Fast Lane"));                       /* 150 BPM */
     CHECK(screen_has("Deep House"));                       /* "in <playlist>" */
-    CHECK(screen_has("Deezer on"));                        /* no key: Deezer answers */
-    {                                                      /* each artist is looked up once, and cached */
-        int before = web_dz;
-        run(1.5);
-        CHECK(web_dz == before && web_lfm == 0);
-        char cp[300], cl[400] = "";
-        snprintf(cp, sizeof cp, "%s/deezer-cache.tsv", dir);
-        FILE *c = fopen(cp, "r");
-        CHECK(c != NULL);
-        int full = 0;
-        while (c && fgets(cl, sizeof cl, c)) full += strlen(cl) == 2 + 8 + 9 + 9 + 1;
-        if (c) fclose(c);
-        CHECK(full == 1);
-    }
+    CHECK(screen_has("3 artists linked"));
+    CHECK(access(cfgp, F_OK) != 0);                        /* the old web cache is gone */
     CHECK(screen_has("8A>8A Perfect") && screen_has("8A>9A +1 Mix"));   /* the harmonic rule is named */
     CHECK(screen_has("Loop Ete - Phil"));                  /* accents folded for the deck's font */
     CHECK(screen_has("Ending Cherie L - Eps2"));           /* decomposed accent (macOS) and Latin Extended-A */
@@ -414,8 +393,8 @@ int main(void)
         az_event back2 = { AZ_EV_KNOB, -1, 0, 0 };          /* Language -> Online -> Share auto -> history: on */
         for (int i = 0; i < 3; i++) row_screen->on_input(&back2, row_screen->user);
         row_screen->on_input(&click, row_screen->user);
-        /* history -> share auto -> online -> language -> Last.fm key -> Share -> Reload library */
-        for (int i = 0; i < 6; i++) row_screen->on_input(&knob, row_screen->user);
+        /* history -> share auto -> online -> language -> Share -> Reload library */
+        for (int i = 0; i < 5; i++) row_screen->on_input(&knob, row_screen->user);
         row_screen->on_input(&click, row_screen->user);
         run(2.5);
         paint();
@@ -424,34 +403,16 @@ int main(void)
         CHECK(screen_has("4 passaggi noti"));              /* 2 learned + the history's 1 -> 5 -> 9 */
         nscreen = 0;
         row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
+        CHECK(!screen_has("Last.fm"));
         CHECK(screen_has("OK - 20"));                      /* the Reload row says it is done */
-    }
-
-    /* the Last.fm key typed on the deck: back two rows to it, open the pad, 32 presses, OK */
-    {
-        az_event up = { AZ_EV_KNOB, -1, 0, 0 };
-        row_screen->on_input(&up, row_screen->user);
-        row_screen->on_input(&up, row_screen->user);
-        row_screen->on_input(&click, row_screen->user);    /* opens the pad */
-        nscreen = 0;
-        row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
-        CHECK(screen_has("32 caratteri") && screen_has("0/32"));
-        for (int i = 0; i < 31; i++) row_screen->on_input(&click, row_screen->user);   /* "0" x31 */
-        row_screen->on_input(&click, row_screen->user);    /* the 32nd: the pad moves to OK */
-        row_screen->on_input(&click, row_screen->user);    /* OK */
-        CHECK(strlen(saved_key) == 32 && strspn(saved_key, "0") == 32);
-        run(1.0);
-        nscreen = 0;
-        row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
-        CHECK(screen_has("Chiave Last.fm") && screen_has("0000...00"));
-        no_accents();
     }
 
     /* sharing: the reminder counts the 2 transitions learned; Share (one row down) asks, then
      * sends them without dates to the relay (a file here); a second press has nothing new */
     {
         CHECK(screen_has("I tuoi passaggi: 2") && screen_has("2 da condividere"));
-        row_screen->on_input(&knob, row_screen->user);    /* Last.fm key -> Share my transitions */
+        az_event up = { AZ_EV_KNOB, -1, 0, 0 };
+        row_screen->on_input(&up, row_screen->user);      /* Reload library -> Share my transitions */
         row_screen->on_input(&click, row_screen->user);   /* asks; the fake dialog says Yes */
         CHECK(confirm_asked == 1 && strstr(confirm_text, "2 passaggi"));
         run(1.5);
@@ -472,20 +433,6 @@ int main(void)
         nscreen = 0;
         row_screen->on_draw(NULL, (az_rect){ 0, 0, 1280, 800 }, row_screen->user);
         CHECK(confirm_asked == 1 && screen_has("niente di nuovo"));
-        no_accents();
-    }
-
-    /* the key typed above is refused: Deezer takes over, and the status says both */
-    {
-        __atomic_store_n(&lib_ready, 1, __ATOMIC_RELEASE);
-        row_screen->on_input(&knob, row_screen->user);    /* Share -> Reload library */
-        row_screen->on_input(&click, row_screen->user);
-        pthread_mutex_lock(&mu);
-        D[1].lib = 20;                                     /* Echoes, by an artist not looked up yet */
-        pthread_mutex_unlock(&mu);
-        run(3.0);
-        dump("the key is refused");
-        CHECK(web_lfm >= 1 && screen_has("chiave rifiutata") && screen_has("Deezer attivo"));
         no_accents();
     }
 

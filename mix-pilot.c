@@ -9,19 +9,19 @@
  *   Next tracks   the best K tracks to play next, best first
  *   Chain         an ordered plan of K tracks, each mixing well into the next
  *
- * Signals (engine.c): Camelot key, tempo (half/double time included), style (Last.fm tags and
- * shared playlists), Last.fm track similarity, and transitions actually played: yours (learned
- * on the deck as you mix) and the community's (a pairings file in the package, plus an
- * optional one fetched from a URL).
+ * Signals (engine.c): Camelot key, tempo (half/double time included), style (genre and
+ * shared playlists), related artists (assets/artists.tsv, from ListenBrainz), and transitions
+ * actually played: yours (learned on the deck as you mix) and the community's (a pairings file
+ * in the package, plus an optional one fetched from a URL).
  *
  * Threads (docs/GUIDELINES.md, rule 3):
  *   UI thread    tick, rows, the page and the panel: reads deck_info, draws a snapshot. No I/O.
  *   "mp worker"  reads the library, loads and appends the files, scores, builds the snapshot.
- *   "mp net"     Last.fm and the pairings download (HTTPS through the deck's libcurl).
+ *   "mp net"     the pairings download and sharing (HTTPS through the deck's libcurl).
  * They meet in short mutexes (copies only, never held across I/O) and atomics.
  *
- * Files, all on the USB in data_dir(): config.txt (API key, pairings URL), my-transitions.tsv
- * (what you mixed), community.tsv (downloaded pairings), lastfm-cache.tsv (web answers).
+ * Files, all on the USB in data_dir(): config.txt (pairings and share URLs), my-transitions.tsv
+ * (what you mixed), community.tsv (downloaded pairings).
  */
 #include <dirent.h>
 #include <limits.h>
@@ -52,7 +52,6 @@
 #ifndef REF_STABLE_S
 #define REF_STABLE_S 6.0        /* a deck must play this long before it becomes the reference */
 #endif
-#define CACHE_MAX (8u << 20)    /* lastfm-cache.tsv is reset past this size */
 /* The community pairings file every deck uses unless config.txt says otherwise ("off" = none). */
 #define DEFAULT_PAIRINGS_URL "https://raw.githubusercontent.com/christopheb38/mix-pilot-pairings/main/pairings.tsv"
 
@@ -165,41 +164,11 @@ static pthread_mutex_t g_lib_mu = PTHREAD_MUTEX_INITIALIZER;
 static nt_lib g_lib;
 static int g_lib_ready;
 
-/* worker -> net: what to look up */
+/* what config.txt says, for the net thread */
 static pthread_mutex_t g_net_mu = PTHREAD_MUTEX_INITIALIZER;
-struct net_job {
-    uint32_t ident;
-    char artist[128], title[128];
-    int sim;                    /* 1 = similar tracks + tags, 0 = tags only */
-};
-static struct net_job g_jobs[24];
-static int g_njobs;
-static char g_cfg_key[64], g_cfg_url[256];
-static char g_deck_key[64];      /* the key typed on the deck (cfg_set_str), preferred over config.txt */
+static char g_cfg_url[256];
 static atomic_int g_reload_state, g_reload_count;   /* 1 reading, 2 done: shown on the Reload row */
-static atomic_int net_state;    /* 0 idle, 2 no libcurl, 3 Last.fm ok, 4 Last.fm failing, 6 Deezer ok, 7 Deezer failing */
-static atomic_int key_refused;  /* Last.fm refused the key: Deezer until the key changes */
-static char g_net_err[96];       /* why, for the screen (under g_net_mu) */
-
-/* Net thread: a failed request. LFM_BADKEY means the key, anything else the network. */
-static void net_failed(int r)
-{
-    pthread_mutex_lock(&g_net_mu);
-    snprintf(g_net_err, sizeof g_net_err, "%s", net_last_error());
-    pthread_mutex_unlock(&g_net_mu);
-    if (r == LFM_BADKEY) atomic_store(&key_refused, 1);   /* the next look-ups go to Deezer */
-    else atomic_store(&net_state, 4);
-}
-
-/* Which service answers: Last.fm with a key it accepts, else Deezer (no key needed). */
-static int use_deezer(void)
-{
-    if (atomic_load(&key_refused)) return 1;
-    pthread_mutex_lock(&g_net_mu);
-    int none = !g_cfg_key[0];
-    pthread_mutex_unlock(&g_net_mu);
-    return none;
-}
+static atomic_int g_linked;      /* artists of the library that assets/artists.tsv relates to another one */
 static atomic_int community_pending = 1;
 
 /* Sharing the transitions you played with the community (opt-in): what my-transitions.tsv
@@ -316,17 +285,11 @@ static void read_config(void)
     FILE *f = fopen(p, "re");
     if (!f) {
         pthread_mutex_lock(&g_net_mu);
-        if (g_deck_key[0]) snprintf(g_cfg_key, sizeof g_cfg_key, "%s", g_deck_key);
         snprintf(g_cfg_url, sizeof g_cfg_url, "%s", DEFAULT_PAIRINGS_URL);
         pthread_mutex_unlock(&g_net_mu);
         f = fopen(p, "we");
         if (f) {
             fputs("# Mix Pilot settings. Edit on your computer, then Reload in the Mod Menu.\n"
-                  "#\n"
-                  "# Optional Last.fm API key (style tags and similar tracks).\n"
-                  "# Since December 2026 Last.fm asks the key's owner for a paid Pro account:\n"
-                  "#   https://www.last.fm/api/account/create\n"
-                  "lastfm_api_key=\n"
                   "#\n"
                   "# Shared pairings file (transitions DJs really play), https:// only, same format as\n"
                   "# my-transitions.tsv. Empty = the Mix Pilot community file\n"
@@ -341,11 +304,10 @@ static void read_config(void)
         }
         return;
     }
-    char key[64] = "", url[256] = "";
+    char url[256] = "";
     while (fgets(line, sizeof line, f)) {
         chomp(line);
-        if (strncmp(line, "lastfm_api_key=", 15) == 0) snprintf(key, sizeof key, "%s", line + 15);
-        else if (strncmp(line, "pairings_url=", 13) == 0) snprintf(url, sizeof url, "%s", line + 13);
+        if (strncmp(line, "pairings_url=", 13) == 0) snprintf(url, sizeof url, "%s", line + 13);
         else if (strncmp(line, "share_url=", 10) == 0) {
             pthread_mutex_lock(&g_net_mu);
             snprintf(g_share_cfg, sizeof g_share_cfg, "%s", line + 10);
@@ -355,7 +317,6 @@ static void read_config(void)
     fclose(f);
     const char *use = !url[0] ? DEFAULT_PAIRINGS_URL : !strcmp(url, "off") ? "" : url;
     pthread_mutex_lock(&g_net_mu);
-    snprintf(g_cfg_key, sizeof g_cfg_key, "%s", g_deck_key[0] ? g_deck_key : key);
     snprintf(g_cfg_url, sizeof g_cfg_url, "%s", use);
     pthread_mutex_unlock(&g_net_mu);
 }
@@ -411,72 +372,92 @@ static int load_pairings(nt_lib *L, const char *path, float weight)
     return n;
 }
 
-/* Related artists (Deezer) weigh less than a track match: 0.6 for the closest, 0.3 for the last. */
-#define DZ_MAX 20
-static float related_match(int rank, int n)
+/* Reads a whole file (at most max bytes) into a malloc'd buffer. 0 = done. */
+static int read_file(const char *path, unsigned char **buf, size_t *len, size_t max)
 {
-    return 0.6f - 0.3f * (float)rank / (float)(n > 1 ? n : 1);
+    *buf = NULL;
+    *len = 0;
+    FILE *f = fopen(path, "re");
+    if (!f) return -1;
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || st.st_size <= 0 || (size_t)st.st_size > max) {
+        fclose(f);
+        return -1;
+    }
+    unsigned char *b = malloc((size_t)st.st_size);
+    size_t n = b ? fread(b, 1, (size_t)st.st_size, f) : 0;
+    fclose(f);
+    if (!b || n != (size_t)st.st_size) {
+        free(b);
+        return -1;
+    }
+    *buf = b;
+    *len = n;
+    return 0;
 }
 
-static void load_cache(nt_lib *L, const char *path)
+/* assets/artists.tsv (tools/artists.py): "artist <tab> line numbers of its related artists,
+ * closest first". Keeps only the links between two artists of this library: 0.6 for the closest,
+ * 0.3 for the last of a list. Returns how many of the library's artists are linked. */
+static int load_artists(nt_lib *L, const char *path)
 {
-    struct stat st;
-    if (stat(path, &st) == 0 && (size_t)st.st_size > CACHE_MAX) {
-        remove(path);                                     /* it rebuilds itself */
-        return;
+    enum { MAX_LINES = 40000 };
+    unsigned char *buf;
+    size_t len;
+    atomic_store(&g_linked, 0);
+    if (read_file(path, &buf, &len, (size_t)8 << 20) != 0) return 0;
+    char *text = malloc(len + 1);
+    uint32_t *id = calloc(MAX_LINES, sizeof *id);
+    nt_pairmap mine = { 0 };                              /* (artist, 0): 1 = in the library, 2 = linked */
+    int linked = 0;
+    if (!text || !id) goto out;
+    memcpy(text, buf, len);
+    text[len] = '\0';
+    for (int i = 0; i < L->n; i++)
+        if (L->t[i].artist) nt_pair_set(&mine, L->t[i].aident, 0, 1);
+    int n = 0;
+    for (char *p = text, *nl; *p && n < MAX_LINES; p = nl + 1) {     /* who is on each line */
+        nl = strchr(p, '\n');
+        if (!nl) break;
+        if (*p == '#') continue;
+        char *tab = memchr(p, '\t', (size_t)(nl - p));
+        if (tab) {
+            *tab = '\0';
+            uint32_t a = nt_ident(p, "");
+            if (nt_pair_get(&mine, a, 0) > 0) id[n] = a;  /* 0 = not in this library */
+            *tab = '\t';
+        }
+        n++;
     }
-    FILE *f = fopen(path, "re");
-    if (!f) return;
-    char line[1024], *fl[2 + 2 * NT_TRACK_TAGS];
-    while (fgets(line, sizeof line, f)) {
-        chomp(line);
-        int k = split_tabs(line, fl, 2 + 2 * NT_TRACK_TAGS);
-        if (k < 2) continue;
-        uint32_t a = (uint32_t)strtoul(fl[1], NULL, 16);
-        if (!a) continue;
-        if (fl[0][0] == 'S') nt_pair_set(&L->sim, a, 0, 1);           /* similar: fetched */
-        else if (fl[0][0] == 'P' && k >= 4) {
-            uint32_t b = (uint32_t)strtoul(fl[2], NULL, 16);
-            if (b) nt_pair_set(&L->sim, a, b, (float)atof(fl[3]));
-        } else if (fl[0][0] == 'T') {
-            int tag[NT_TRACK_TAGS], w[NT_TRACK_TAGS], n = 0;
-            for (int i = 2; i + 1 < k && n < NT_TRACK_TAGS; i += 2) {
-                int ix = nt_tag_index(L, fl[i]);
-                if (ix < 0) continue;
-                tag[n] = ix;
-                w[n++] = atoi(fl[i + 1]);
+    int at = 0;
+    for (char *p = text, *nl; *p && at < n; p = nl + 1) {
+        nl = strchr(p, '\n');
+        if (!nl) break;
+        if (*p == '#') continue;
+        uint32_t a = id[at++];
+        char *q = memchr(p, '\t', (size_t)(nl - p));
+        if (!a || !q) continue;
+        int total = 1, rank = 0;
+        for (char *c = q; c < nl; c++) total += *c == ',';
+        for (q++; q < nl; rank++) {
+            char *end;
+            long k = strtol(q, &end, 10);
+            if (end == q) break;
+            if (k >= 0 && k < n && id[k] && id[k] != a) {
+                nt_pair_set(&L->arel, a, id[k], 0.6f - 0.3f * (float)rank / (float)total);
+                if (nt_pair_get(&mine, a, 0) < 2) { nt_pair_set(&mine, a, 0, 2); linked++; }
+                if (nt_pair_get(&mine, id[k], 0) < 2) { nt_pair_set(&mine, id[k], 0, 2); linked++; }
             }
-            if (n) nt_set_tags(L, a, tag, w, n);
-            nt_pair_set(&L->sim, 0, a, 1);                            /* tags: fetched */
+            q = end < nl && *end == ',' ? end + 1 : nl;
         }
     }
-    fclose(f);
-}
-
-/* deezer-cache.tsv: "R <artist> <related artist>...", closest first, as identity hashes. */
-static void load_related(nt_lib *L, const char *path)
-{
-    struct stat st;
-    if (stat(path, &st) == 0 && (size_t)st.st_size > CACHE_MAX) {
-        remove(path);
-        return;
-    }
-    FILE *f = fopen(path, "re");
-    if (!f) return;
-    char line[1024], *fl[2 + DZ_MAX];
-    while (fgets(line, sizeof line, f)) {
-        chomp(line);
-        int k = split_tabs(line, fl, 2 + DZ_MAX);
-        if (k < 2 || strcmp(fl[0], "R") != 0) continue;
-        uint32_t a = (uint32_t)strtoul(fl[1], NULL, 16);
-        if (!a) continue;
-        nt_pair_set(&L->arel, a, 0, 1);                   /* looked up */
-        for (int i = 2; i < k; i++) {
-            uint32_t b = (uint32_t)strtoul(fl[i], NULL, 16);
-            if (b) nt_pair_set(&L->arel, a, b, related_match(i - 2, k - 2));
-        }
-    }
-    fclose(f);
+out:
+    nt_pair_free(&mine);
+    free(id);
+    free(text);
+    free(buf);
+    atomic_store(&g_linked, linked);
+    return linked;
 }
 
 static void append_line(const char *name, const char *text)
@@ -745,30 +726,6 @@ static int pdb_on_entry(uint32_t playlist, uint32_t track, uint32_t index, void 
     return 0;
 }
 
-/* Reads a whole file (at most max bytes) into a malloc'd buffer. 0 = done. */
-static int read_file(const char *path, unsigned char **buf, size_t *len, size_t max)
-{
-    *buf = NULL;
-    *len = 0;
-    FILE *f = fopen(path, "re");
-    if (!f) return -1;
-    struct stat st;
-    if (fstat(fileno(f), &st) != 0 || st.st_size <= 0 || (size_t)st.st_size > max) {
-        fclose(f);
-        return -1;
-    }
-    unsigned char *b = malloc((size_t)st.st_size);
-    size_t n = b ? fread(b, 1, (size_t)st.st_size, f) : 0;
-    fclose(f);
-    if (!b || n != (size_t)st.st_size) {
-        free(b);
-        return -1;
-    }
-    *buf = b;
-    *len = n;
-    return 0;
-}
-
 /* For each stick the service gave nothing for (have[stick] == 0): read its export.pdb. */
 static void load_pdb_sticks(nt_lib *L, int *plbase, int have[2])
 {
@@ -852,6 +809,8 @@ static int build_library(nt_lib *L)
     if (assets) {
         path_in(p, sizeof p, assets, "pairings.tsv");
         load_pairings(L, p, 1.0f);
+        path_in(p, sizeof p, assets, "artists.tsv");
+        load_artists(L, p);
     }
     if (dir) {
         path_in(p, sizeof p, dir, "community.tsv");
@@ -859,10 +818,11 @@ static int build_library(nt_lib *L)
         read_share_header(p);
         path_in(p, sizeof p, dir, "my-transitions.tsv");
         load_pairings(L, p, 1.0f);
+        /* the web answers older versions kept (up to 1.2): no longer used */
         path_in(p, sizeof p, dir, "lastfm-cache.tsv");
-        load_cache(L, p);
+        remove(p);
         path_in(p, sizeof p, dir, "deezer-cache.tsv");
-        load_related(L, p);
+        remove(p);
     }
     return 0;
 }
@@ -887,51 +847,8 @@ static int find_ref(const nt_lib *L, const struct ident_ref *r)
     return r->id && !r->title[0] ? nt_find(L, -1, r->id, 0) : -1;
 }
 
-static void queue_job(uint32_t ident, const char *artist, const char *title, int sim)
-{
-    pthread_mutex_lock(&g_net_mu);
-    int dup = 0;
-    for (int i = 0; i < g_njobs; i++)
-        if (g_jobs[i].ident == ident && g_jobs[i].sim >= sim) dup = 1;
-    if (!dup) {
-        if (sim && g_njobs) {                             /* the playing track goes first */
-            if (g_njobs == (int)(sizeof g_jobs / sizeof g_jobs[0])) g_njobs--;
-            memmove(&g_jobs[1], &g_jobs[0], sizeof g_jobs[0] * (size_t)g_njobs);
-            g_njobs++;
-            struct net_job *j = &g_jobs[0];
-            j->ident = ident;
-            j->sim = sim;
-            snprintf(j->artist, sizeof j->artist, "%s", artist);
-            snprintf(j->title, sizeof j->title, "%s", title);
-        } else if (g_njobs < (int)(sizeof g_jobs / sizeof g_jobs[0])) {
-            struct net_job *j = &g_jobs[g_njobs++];
-            j->ident = ident;
-            j->sim = sim;
-            snprintf(j->artist, sizeof j->artist, "%s", artist);
-            snprintf(j->title, sizeof j->title, "%s", title);
-        }
-    }
-    pthread_mutex_unlock(&g_net_mu);
-}
-
 static void status_line(char *s, size_t n, const nt_lib *L)
 {
-    int ns = atomic_load(&net_state);
-    char netbuf[160];
-    const char *net = ns == 2 ? tr(T_NET_OFFLINE) : ns == 3 ? tr(T_NET_ON)
-                    : ns == 6 ? tr(T_NET_DZ) : "";
-    if (ns == 4 || ns == 7) {                                        /* say why: "curl 6 ...", "HTTP 503" */
-        pthread_mutex_lock(&g_net_mu);
-        snprintf(netbuf, sizeof netbuf, "%s (%s)", tr(ns == 7 ? T_NET_DZFAIL : T_NET_FAIL), g_net_err);
-        pthread_mutex_unlock(&g_net_mu);
-        net = netbuf;
-    }
-    char both[224];
-    if (atomic_load(&key_refused) && ns >= 3) {           /* say both: the key's trouble and who answers instead */
-        snprintf(both, sizeof both, "%s  -  %s", tr(T_NET_BADKEY), net);
-        net = both;
-    }
-    if (!S(S_ONLINE)) net = tr(T_NET_DISABLED);
     if (!L->n) {                                          /* what the core answered, and what we saw */
         char diag[96];
         pthread_mutex_lock(&g_diag_mu);
@@ -941,10 +858,15 @@ static void status_line(char *s, size_t n, const nt_lib *L)
                  atomic_load(&g_rc[1][0]), atomic_load(&g_rc[1][1]), diag);
         return;
     }
-    char a[48], b[64];
+    char a[48], b[64], c[64] = "";
     snprintf(a, sizeof a, tr(T_TRACKS), L->n);
     snprintf(b, sizeof b, tr(T_KNOWN), L->pairs.n);
-    snprintf(s, n, "%s%s  -  %s%s%s", a, atomic_load(&g_from_pdb) ? " (pdb)" : "", b, net[0] ? "  -  " : "", net);
+    int linked = atomic_load(&g_linked);
+    if (linked) {
+        size_t o = (size_t)snprintf(c, sizeof c, "  -  ");
+        snprintf(c + o, sizeof c - o, tr(T_ARTISTS), linked);
+    }
+    snprintf(s, n, "%s%s  -  %s%s", a, atomic_load(&g_from_pdb) ? " (pdb)" : "", b, c);
 }
 
 /* One line of reasons, in the chosen language: "8A>9A  -0.8%  house  mixed 3x". */
@@ -965,11 +887,8 @@ static void reason_text(const nt_lib *L, const nt_reason *r, int from, int to, c
     if (o < n && r->pair_count > 0) {
         snprintf(part, sizeof part, tr(T_MIXED), r->pair_count);
         o += (size_t)snprintf(buf + o, n - o, "  %s", part);
-    } else if (o < n && r->by_artist) {
+    } else if (o < n && r->sim > 0) {
         o += (size_t)snprintf(buf + o, n - o, "  %s", tr(T_SIMARTIST));
-    } else if (o < n && r->sim >= 0.15f) {
-        snprintf(part, sizeof part, tr(T_SIMILAR), (int)(r->sim * 100 + 0.5f));
-        o += (size_t)snprintf(buf + o, n - o, "  %s", part);
     }
 }
 
@@ -988,7 +907,6 @@ static void compute(void)
 
     int chain = S(S_MODE) == 1;
     int k = COUNTS[S(S_COUNT) & 3];
-    int online = S(S_ONLINE), cur = S(S_FLOW), dz = use_deezer();
 
     static vrow rows[3][NT_MAX_RESULTS];
     int nr[3] = { 0, 0, 0 };
@@ -1035,18 +953,11 @@ static void compute(void)
                     snprintf(r->where, sizeof r->where, "%s%s", t->stick ? "USB2 " : "", nt_str(L, t->where));
                     r->score = why[i].total;
                     r->known = why[i].pair_count > 0;
-                    /* ask the web about the shown tracks we know nothing about yet */
-                    if (online && f == cur && (dz ? t->artist && !nt_pair_get(&L->arel, t->aident, 0)
-                                                  : !nt_pair_get(&L->sim, 0, t->ident)))
-                        queue_job(t->ident, nt_str(L, t->artist), nt_str(L, t->title), 0);
                 }
                 nr[f] = n;
             }
             free(exb);
         }
-        if (online && (dz ? L->t[from].artist && !nt_pair_get(&L->arel, L->t[from].aident, 0)
-                          : !nt_pair_get(&L->sim, L->t[from].ident, 0)))
-            queue_job(L->t[from].ident, nt_str(L, L->t[from].artist), nt_str(L, L->t[from].title), 1);
     }
     pthread_mutex_unlock(&g_lib_mu);
 
@@ -1246,8 +1157,8 @@ static void *worker(void *arg)
                 nt_lib_free(&old);
                 atomic_store(&g_reload_count, fresh.n);
                 atomic_store(&g_reload_state, 2);
-                tlog("library: %d tracks, %u transitions, %u web pairs", fresh.n, fresh.pairs.n,
-                       fresh.sim.n);
+                tlog("library: %d tracks, %u transitions, %u artist links", fresh.n, fresh.pairs.n,
+                       fresh.arel.n);
             } else {
                 nt_lib_free(&fresh);
             }
@@ -1265,175 +1176,6 @@ static void *worker(void *arg)
 }
 
 /* ---- the network thread ---------------------------------------------------------------- */
-
-struct sim_hit {
-    uint32_t dst;
-    float match;
-};
-struct sim_acc {
-    struct sim_hit v[160];
-    int n;
-    char artists[50][128];
-    float amatch[50];
-    int na;
-};
-
-static int on_sim(const char *artist, const char *title, double match, void *user)
-{
-    struct sim_acc *a = user;
-    if (a->n >= 160) return 1;
-    a->v[a->n].dst = nt_ident(artist, title);
-    a->v[a->n].match = (float)(match < 0 ? 0 : match > 1 ? 1 : match);
-    a->n++;
-    return 0;
-}
-
-static int on_sim_artist(const char *artist, double match, void *user)
-{
-    struct sim_acc *a = user;
-    if (a->na >= 50) return 1;
-    snprintf(a->artists[a->na], sizeof a->artists[0], "%s", artist);
-    a->amatch[a->na++] = (float)match;
-    return 0;
-}
-
-struct tag_acc {
-    char tag[NT_TRACK_TAGS][24];
-    int w[NT_TRACK_TAGS], n;
-};
-
-static int on_tag(const char *tag, int count, void *user)
-{
-    struct tag_acc *a = user;
-    if (count < 5 && a->n) return 1;                      /* the tail says little */
-    snprintf(a->tag[a->n], sizeof a->tag[0], "%s", tag);
-    a->w[a->n++] = count < 1 ? 1 : count;
-    return a->n >= 6;
-}
-
-static void fetch_tags(const char *key, const struct net_job *j)
-{
-    struct tag_acc ta = { .n = 0 };
-    int r = lfm_track_tags(key, j->artist, j->title, on_tag, &ta);
-    if (r <= 0 && j->artist[0]) {
-        nap_ms(220);
-        r = lfm_artist_tags(key, j->artist, on_tag, &ta);
-    }
-    if (r < 0 && ta.n == 0) {
-        net_failed(r);
-        return;
-    }
-    atomic_store(&net_state, 3);
-    char line[600];
-    int o = snprintf(line, sizeof line, "T\t%08x", j->ident);
-    for (int i = 0; i < ta.n && o < (int)sizeof line - 40; i++) o += snprintf(line + o, sizeof line - (size_t)o, "\t%s\t%d", ta.tag[i], ta.w[i]);
-    snprintf(line + o, sizeof line - (size_t)o, "\n");
-    append_line("lastfm-cache.tsv", line);
-    pthread_mutex_lock(&g_lib_mu);
-    int tag[NT_TRACK_TAGS], w[NT_TRACK_TAGS], n = 0;
-    for (int i = 0; i < ta.n; i++) {
-        int ix = nt_tag_index(&g_lib, ta.tag[i]);
-        if (ix >= 0) { tag[n] = ix; w[n++] = ta.w[i]; }
-    }
-    if (n) nt_set_tags(&g_lib, j->ident, tag, w, n);
-    nt_pair_set(&g_lib.sim, 0, j->ident, 1);
-    pthread_mutex_unlock(&g_lib_mu);
-}
-
-static void fetch_similar(const char *key, const struct net_job *j)
-{
-    struct sim_acc *a = calloc(1, sizeof *a);
-    if (!a) return;
-    int r = lfm_similar_tracks(key, j->artist, j->title, 150, on_sim, a);
-    if (r < 0) {
-        net_failed(r);
-        free(a);
-        return;
-    }
-    atomic_store(&net_state, 3);
-    if (a->n < 8 && j->artist[0]) {                       /* little known track: similar artists */
-        nap_ms(220);
-        lfm_similar_artists(key, j->artist, 50, on_sim_artist, a);
-    }
-    /* turn similar artists into pairs with the library tracks by them */
-    static struct sim_hit extra[400];
-    int nextra = 0;
-    pthread_mutex_lock(&g_lib_mu);
-    for (int k = 0; k < a->na; k++) {
-        uint32_t aid = nt_ident(a->artists[k], "");
-        for (int i = 0; i < g_lib.n && nextra < 400; i++)
-            if (g_lib.t[i].aident == aid) {
-                extra[nextra].dst = g_lib.t[i].ident;
-                extra[nextra++].match = a->amatch[k] * 0.5f;
-            }
-    }
-    for (int i = 0; i < a->n; i++) nt_pair_set(&g_lib.sim, j->ident, a->v[i].dst, a->v[i].match);
-    for (int i = 0; i < nextra; i++) nt_pair_set(&g_lib.sim, j->ident, extra[i].dst, extra[i].match);
-    nt_pair_set(&g_lib.sim, j->ident, 0, 1);
-    pthread_mutex_unlock(&g_lib_mu);
-
-    const char *dir = data_dir();
-    if (dir) {
-        char p[512];
-        path_in(p, sizeof p, dir, "lastfm-cache.tsv");
-        FILE *f = fopen(p, "ae");
-        if (f) {
-            for (int i = 0; i < a->n; i++) fprintf(f, "P\t%08x\t%08x\t%.3f\n", j->ident, a->v[i].dst, a->v[i].match);
-            for (int i = 0; i < nextra; i++) fprintf(f, "P\t%08x\t%08x\t%.3f\n", j->ident, extra[i].dst, extra[i].match);
-            fprintf(f, "S\t%08x\n", j->ident);
-            fclose(f);
-        }
-    }
-    free(a);
-}
-
-struct rel_acc {
-    uint32_t self, v[DZ_MAX];
-    int n;
-};
-
-static int same_artist(const char *name, void *user)
-{
-    return nt_ident(name, "") == ((struct rel_acc *)user)->self;
-}
-
-static int on_related(const char *name, double match, void *user)
-{
-    struct rel_acc *a = user;
-    (void)match;
-    uint32_t id = nt_ident(name, "");
-    if (id && id != a->self) a->v[a->n++] = id;
-    return a->n >= DZ_MAX;
-}
-
-/* Deezer: the artists related to this track's artist, once per artist. */
-static void fetch_related(const struct net_job *j)
-{
-    struct rel_acc a = { .self = nt_ident(j->artist, ""), .n = 0 };
-    pthread_mutex_lock(&g_lib_mu);
-    int done = !j->artist[0] || nt_pair_get(&g_lib.arel, a.self, 0) > 0;
-    pthread_mutex_unlock(&g_lib_mu);
-    if (done) return;
-    if (dz_related_artists(j->artist, same_artist, on_related, &a) < 0) {
-        pthread_mutex_lock(&g_net_mu);
-        snprintf(g_net_err, sizeof g_net_err, "%s", net_last_error());
-        pthread_mutex_unlock(&g_net_mu);
-        atomic_store(&net_state, 7);
-        return;
-    }
-    atomic_store(&net_state, 6);
-    char line[32 + 9 * DZ_MAX];
-    int o = snprintf(line, sizeof line, "R\t%08x", a.self);
-    pthread_mutex_lock(&g_lib_mu);
-    nt_pair_set(&g_lib.arel, a.self, 0, 1);
-    for (int i = 0; i < a.n; i++) {
-        nt_pair_set(&g_lib.arel, a.self, a.v[i], related_match(i, a.n));
-        o += snprintf(line + o, sizeof line - (size_t)o, "\t%08x", a.v[i]);
-    }
-    pthread_mutex_unlock(&g_lib_mu);
-    snprintf(line + o, sizeof line - (size_t)o, "\n");
-    append_line("deezer-cache.tsv", line);
-}
 
 static void fetch_community(const char *url)
 {
@@ -1473,8 +1215,6 @@ static void net_wait(int ms)
 static void *net_thread(void *arg)
 {
     (void)arg;
-    int backoff = 0;                                      /* naps of 500 ms left before trying again */
-    char last_key[64] = "";
     int share_wait = 200;                                 /* loop passes before the next automatic share */
     for (;;) {
         if (!S(S_ONLINE)) {
@@ -1490,65 +1230,12 @@ static void *net_thread(void *arg)
             share_now();
             share_wait = 2000;
         }
-        char key[64], url[256];
+        char url[256];
         pthread_mutex_lock(&g_net_mu);
-        snprintf(key, sizeof key, "%s", g_cfg_key);
         snprintf(url, sizeof url, "%s", g_cfg_url);
         pthread_mutex_unlock(&g_net_mu);
-        if (strcmp(key, last_key) != 0) {                 /* a new key: try at once */
-            snprintf(last_key, sizeof last_key, "%s", key);
-            backoff = 0;
-            atomic_store(&key_refused, 0);
-            atomic_store(&net_state, 0);
-        }
-        if (net_available() != 0) {
-            if (atomic_exchange(&net_state, 2) != 2) atomic_store(&want_compute, 1);
-            net_wait(5000);
-            continue;
-        }
-        if (url[0] && atomic_exchange(&community_pending, 0)) fetch_community(url);
-        if (backoff > 0) {
-            backoff--;
-            net_wait(500);
-            continue;
-        }
-        struct net_job j;
-        int have = 0;
-        pthread_mutex_lock(&g_net_mu);
-        if (g_njobs) {
-            j = g_jobs[0];
-            memmove(&g_jobs[0], &g_jobs[1], sizeof g_jobs[0] * (size_t)(g_njobs - 1));
-            g_njobs--;
-            have = 1;
-        }
-        pthread_mutex_unlock(&g_net_mu);
-        if (!have) {
-            net_wait(300);
-            continue;
-        }
-        int before = atomic_load(&net_state);
-        int dz = use_deezer();
-        if (!dz && j.sim) {
-            fetch_similar(key, &j);
-            nap_ms(220);
-            dz = use_deezer();                            /* the key was just refused: ask Deezer now */
-        }
-        if (!dz) {
-            pthread_mutex_lock(&g_lib_mu);
-            int need_tags = !nt_pair_get(&g_lib.sim, 0, j.ident);
-            pthread_mutex_unlock(&g_lib_mu);
-            if (need_tags) fetch_tags(key, &j);
-        } else fetch_related(&j);
-        int now = atomic_load(&net_state);
-        if (now == 4 || now == 7) backoff = 60;          /* the WiFi may be down: 30 s */
-        if (atomic_load(&net_state) != before || j.sim) atomic_store(&want_compute, 1);
-        else {
-            pthread_mutex_lock(&g_net_mu);
-            int left = g_njobs;
-            pthread_mutex_unlock(&g_net_mu);
-            if (!left) atomic_store(&want_compute, 1);    /* a batch of tags is in: rescore once */
-        }
-        nap_ms(220);                                      /* Last.fm: at most ~5 calls a second */
+        if (url[0] && net_available() == 0 && atomic_exchange(&community_pending, 0)) fetch_community(url);
+        net_wait(300);
     }
     return NULL;
 }
@@ -2006,7 +1693,7 @@ static void place_panel(void)
 
 /* ---- the Mix Pilot page: settings, the suggestions, credits --------------------------- */
 
-enum { IT_SUGGEST = 0, IT_FIRST_SET = 1, IT_KEY = IT_FIRST_SET + S_N, IT_SHARE, IT_RELOAD, IT_N };
+enum { IT_SUGGEST = 0, IT_FIRST_SET = 1, IT_SHARE = IT_FIRST_SET + S_N, IT_RELOAD, IT_N };
 static int page_sel, page_top, page_list;       /* UI thread only; page_list = showing the suggestions */
 static int page_y0, page_row, page_lines;       /* where page_draw put the rows, for taps */
 
@@ -2036,133 +1723,11 @@ static void item_text(int it, char *label, size_t ln, char *value, size_t vn)
         else if (st == SH_UNAVAILABLE) snprintf(value, vn, "%s", tr(T_SHARE_OFF));
         else if (pend > 0) snprintf(value, vn, tr(T_SHARE_PENDING), pend);
         else snprintf(value, vn, "%s", tr(T_SHARE_NONE));
-    } else if (it == IT_KEY) {
-        snprintf(label, ln, "%s", tr(T_KEY));
-        char k[64];
-        pthread_mutex_lock(&g_net_mu);
-        snprintf(k, sizeof k, "%s", g_cfg_key[0] ? g_cfg_key : g_deck_key);
-        pthread_mutex_unlock(&g_net_mu);
-        if (k[0]) snprintf(value, vn, "%.4s...%s", k, strlen(k) >= 4 ? k + strlen(k) - 2 : "");
-        else snprintf(value, vn, "%s", tr(T_KEY_NONE));
     }
     else {
         int i = it - IT_FIRST_SET;
         snprintf(label, ln, "%s", tr(SET[i].label));
         choice_text(i, S(i), value, vn);
-    }
-}
-
-/* ---- typing the Last.fm key on the deck ------------------------------------------------
- * A Last.fm API key is 32 characters from 0-9 and a-f, so a 16-key pad does: the knob moves,
- * a click (or a tap) presses. Saved with cfg_set_str on the deck, preferred over config.txt. */
-enum { KP_HEX = 16, KP_DEL = 16, KP_CLEAR, KP_OK, KP_CANCEL, KP_N };
-static int page_key, key_sel, key_bad;            /* UI thread only */
-static char key_buf[40];
-static az_rect kp_rect[KP_N];
-
-static void key_open(void)
-{
-    pthread_mutex_lock(&g_net_mu);
-    snprintf(key_buf, sizeof key_buf, "%s", g_deck_key[0] ? g_deck_key : g_cfg_key);
-    pthread_mutex_unlock(&g_net_mu);
-    if (strlen(key_buf) > 32) key_buf[32] = '\0';
-    page_key = 1;
-    key_sel = 0;
-    key_bad = 0;
-}
-
-static void key_press(int k)
-{
-    size_t n = strlen(key_buf);
-    key_bad = 0;
-    if (k < KP_HEX) {
-        if (n < 32) {
-            key_buf[n] = "0123456789abcdef"[k];
-            key_buf[n + 1] = '\0';
-        }
-        if (n + 1 == 32) key_sel = KP_OK;                 /* full: go to OK */
-    } else if (k == KP_DEL) {
-        if (n) key_buf[n - 1] = '\0';
-    } else if (k == KP_CLEAR) {
-        key_buf[0] = '\0';
-    } else if (k == KP_CANCEL) {
-        page_key = 0;
-    } else if (k == KP_OK) {
-        if (n != 0 && n != 32) {
-            key_bad = 1;                                  /* a key has 32 characters (empty = remove it) */
-            return;
-        }
-        pthread_mutex_lock(&g_net_mu);
-        snprintf(g_deck_key, sizeof g_deck_key, "%s", key_buf);
-        snprintf(g_cfg_key, sizeof g_cfg_key, "%s", key_buf);
-        pthread_mutex_unlock(&g_net_mu);
-        if (AZ_HAS(C, cfg_set_str)) C->cfg_set_str(MOD_ID, "lfmkey", key_buf);
-        atomic_store(&want_reload, 1);                    /* re-read config.txt for a removed deck key */
-        page_key = 0;
-    }
-}
-
-static void key_draw(az_draw *d, az_rect a, int px)
-{
-    const uint32_t fg = C->color(AZ_COL_TEXT), dim = C->color(AZ_COL_TEXT_DIM), hi = C->color(AZ_COL_HI);
-    const int pad = px, lh = px * 3 / 2;
-    int y = a.y + pad / 2;
-    text(d, a.x + pad, y, a.w - 2 * pad, tr(T_KEY_HINT), px * 4 / 5, key_bad ? 0xe74c3c : dim);
-    y += lh;
-    if (key_bad) {
-        text(d, a.x + pad, y, a.w - 2 * pad, tr(T_KEY_BAD), px * 4 / 5, 0xe74c3c);
-    }
-    y += lh;
-    char shown[48];
-    snprintf(shown, sizeof shown, "%s_", key_buf);
-    C->draw_rect(d, a.x + pad, y - 4, a.w - 2 * pad, lh + 8, 1, dim);
-    text(d, a.x + 2 * pad, y, a.w - 4 * pad - 80, shown, px, fg);
-    char cnt[16];
-    snprintf(cnt, sizeof cnt, "%d/32", (int)strlen(key_buf));
-    C->draw_text(d, a.x + a.w - 2 * pad - C->text_width(cnt, px * 4 / 5), y + 2, cnt, px * 4 / 5, dim);
-    y += lh + 3 * pad / 2;
-    int kw = (a.w - 2 * pad) / 8, kh = lh + pad;
-    for (int k = 0; k < KP_N; k++) {
-        az_rect r;
-        if (k < KP_HEX) r = (az_rect){ a.x + pad + (k % 8) * kw, y + (k / 8) * (kh + 6), kw - 6, kh };
-        else r = (az_rect){ a.x + pad + (k - KP_HEX) * 2 * kw, y + 2 * (kh + 6), 2 * kw - 6, kh };
-        kp_rect[k] = r;
-        int on = k == key_sel;
-        if (on) C->fill_rect(d, r.x, r.y, r.w, r.h, hi);
-        else C->draw_rect(d, r.x, r.y, r.w, r.h, 1, dim);
-        char lab[32];
-        if (k < KP_HEX) snprintf(lab, sizeof lab, "%c", "0123456789abcdef"[k]);
-        else snprintf(lab, sizeof lab, "%s", tr(k == KP_DEL ? T_DEL : k == KP_CLEAR ? T_CLEAR : k == KP_OK ? T_OK : T_CANCEL));
-        int lw = C->text_width(lab, px);
-        text(d, r.x + (r.w - lw) / 2, r.y + (r.h - px * 3 / 2) / 2, r.w - 4, lab, px,
-             on ? C->color(AZ_COL_HI_TEXT) : fg);
-    }
-}
-
-static int key_input(const az_event *ev)
-{
-    switch (ev->kind) {
-    case AZ_EV_KNOB:
-        key_sel = (key_sel + (ev->dir < 0 ? KP_N - 1 : 1)) % KP_N;
-        return 1;
-    case AZ_EV_CLICK:
-        key_press(key_sel);
-        return 1;
-    case AZ_EV_TAP:
-        for (int k = 0; k < KP_N; k++) {
-            az_rect r = kp_rect[k];
-            if (ev->x >= r.x && ev->x < r.x + r.w && ev->y >= r.y && ev->y < r.y + r.h) {
-                key_sel = k;
-                key_press(k);
-                break;
-            }
-        }
-        return 1;
-    case AZ_EV_BACK:
-        page_key = 0;
-        return 1;
-    default:
-        return 0;
     }
 }
 
@@ -2185,13 +1750,9 @@ static void page_draw(az_draw *d, az_rect area, void *user)
     int row = C->row_height(d);
     int px = row / 2 > 14 ? row / 2 : 14;
     if (px > 24) px = 24;
-    C->draw_header(d, page_key ? tr(T_KEY) : page_list ? tr(T_SUGG_TITLE) : "Mix Pilot");
+    C->draw_header(d, page_list ? tr(T_SUGG_TITLE) : "Mix Pilot");
     az_rect a = { area.x, area.y + row, area.w, area.h - row };
     if (a.h < px * 4) return;
-    if (page_key) {
-        key_draw(d, a, px);
-        return;
-    }
     if (page_list) {
         draw_list(d, a, px, 0);
         return;
@@ -2248,8 +1809,6 @@ static void activate(int it, int dir)
         atomic_store(&want_compute, 1);
     } else if (it == IT_RELOAD) {
         reload_now();
-    } else if (it == IT_KEY) {
-        key_open();
     } else if (it == IT_SHARE) {
         share_ask();
     } else {
@@ -2261,11 +1820,6 @@ static void activate(int it, int dir)
 static int page_input(const az_event *ev, void *user)
 {
     (void)user;
-    if (page_key) {
-        int r = key_input(ev);
-        C->request_redraw();
-        return r;
-    }
     if (page_list) {
         if (ev->kind == AZ_EV_BACK) {
             page_list = 0;
@@ -2313,7 +1867,6 @@ static void page_enter(void *user)
 {
     (void)user;
     page_list = 0;
-    page_key = 0;
     if (atomic_load(&g_reload_state) == 2) atomic_store(&g_reload_state, 0);
     atomic_store(&want_compute, 1);
     C->request_redraw();
@@ -2370,7 +1923,6 @@ static int init(const az_core_v1 *core)
     snprintf(g_data_dir, sizeof g_data_dir, "%s", dd ? dd : "");
     snprintf(g_assets_dir, sizeof g_assets_dir, "%s", ad ? ad : "");
     load_settings();
-    if (AZ_HAS(C, cfg_get_str)) C->cfg_get_str(MOD_ID, "lfmkey", g_deck_key, sizeof g_deck_key, "");
     if (AZ_HAS(C, register_row)) register_rows();
     if (C->register_screen(MOD_ID, &PAGE) != 0) C->log(MOD_ID, "register_screen refused");
     static const az_surface_v1 PANEL = {

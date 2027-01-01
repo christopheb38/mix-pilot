@@ -4,7 +4,7 @@ name: test-build
 
 on:
   push:
-    branches: ["deezer-prototype"]
+    branches: ["similar-artists"]
 
 permissions:
   contents: read
@@ -27,5 +27,5 @@ jobs:
       - run: python3 .azmod-sdk/tools/azmod-pack package . --out dist --github "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         with:
-          name: mix-pilot-deezer-test
+          name: mix-pilot-artists-test
           path: dist/*.azmod
