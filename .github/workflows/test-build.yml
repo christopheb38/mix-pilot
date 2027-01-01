@@ -1,0 +1,31 @@
+# Builds a .azmod to try by hand from the prototype branch. No release, no change to the
+# repository list that decks read: the file is only an artifact of the run.
+name: test-build
+
+on:
+  push:
+    branches: ["deezer-prototype"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kyle-Hosman/az-mods-sdk
+          ref: 51512879d7ae3965d0ca900b447a2a2fb89e0a91
+          path: .azmod-sdk
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - run: python3 .azmod-sdk/tools/azmod-pack image
+      - run: python3 .azmod-sdk/tools/azmod-pack build .
+      - run: python3 .azmod-sdk/tools/azmod-pack package . --out dist --github "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mix-pilot-deezer-test
+          path: dist/*.azmod
